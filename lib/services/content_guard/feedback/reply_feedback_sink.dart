@@ -118,6 +118,60 @@ final class ReplyFeedbackSink {
     }
   }
 
+  /// Records a report on [authorId], carrying the category and note the user
+  /// submitted in the report dialog.
+  ///
+  /// The target is the author, not the reported comment, deliberately: a report
+  /// and a block are two strengths of the same stance ("I do not want this
+  /// person"), so they must share one row for the ordering between them to be
+  /// structural — a block after a report is [FeedbackOutcome.downgraded] and
+  /// writes nothing, a report after a block is [FeedbackOutcome.upgraded] and
+  /// replaces the row. A comment-targeted report would let the two judgements
+  /// about one author drift into two unrelated rows.
+  ///
+  /// [reasonType] and [reasonDesc] are handed straight to [FeedbackEvent], which
+  /// is the one place that decides a reason may only ride a report; there is no
+  /// second check here.
+  ///
+  /// Returns null on the same terms as [onLikeToggled].
+  Future<FeedbackOutcome?> onReported({
+    required String authorId,
+    required String reasonType,
+    String? reasonDesc,
+    String? commentText,
+    String? videoTitle,
+  }) async {
+    // Same swallowing as onAuthorBlocked: the platform has already accepted the
+    // report by the time this runs, so a ledger write that threw would turn a
+    // visibly successful report into a visible error.
+    try {
+      // Checked before the write and again after it, for the reason _toggle
+      // documents: the awaited write can outlive the account it was started
+      // under, and a row that crossed that window is not this account's.
+      if (!_isOwnScope()) {
+        return null;
+      }
+      final event = FeedbackEvent(
+        accountScopeId: _scope.durableId,
+        target: FeedbackTarget.author,
+        targetId: authorId,
+        kind: FeedbackKind.report,
+        occurredAtMs: _nowMs(),
+        targetText: commentText,
+        videoTitle: videoTitle,
+        reasonType: reasonType,
+        reasonDesc: reasonDesc,
+      );
+      if (!_isOwnScope()) {
+        return null;
+      }
+      final outcome = await _recorder.record(event);
+      return _isOwnScope() ? outcome : null;
+    } on Object {
+      return null;
+    }
+  }
+
   Future<FeedbackOutcome?> _toggle({
     required FeedbackKind kind,
     required bool removing,

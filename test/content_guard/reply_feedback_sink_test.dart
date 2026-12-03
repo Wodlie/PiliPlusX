@@ -357,6 +357,122 @@ void main() {
     expect(await failing.onAuthorBlocked(authorId: _authorId), isNull);
   });
 
+  test('report_records_an_author_event_with_reason', () async {
+    final outcome = await sink.onReported(
+      authorId: _authorId,
+      reasonType: '7',
+      reasonDesc: 'harassment',
+      commentText: 'their reply',
+      videoTitle: 'a video',
+    );
+
+    expect(outcome, FeedbackOutcome.inserted);
+    final event = stored()!;
+    expect(event.kind, FeedbackKind.report);
+    // The person, not the reported comment: a report and a block on the same
+    // author have to share one row for their ordering to be structural.
+    expect(event.target, FeedbackTarget.author);
+    expect(event.targetId, _authorId);
+    expect(event.accountScopeId, _accountA.durableId);
+    expect(event.occurredAtMs, _now);
+    expect(event.targetText, 'their reply');
+    expect(event.videoTitle, 'a video');
+    expect(event.reasonType, '7');
+    expect(event.reasonDesc, 'harassment');
+  });
+
+  test('report_without_a_note_stores_no_reason_text', () async {
+    await sink.onReported(authorId: _authorId, reasonType: '7', reasonDesc: '');
+
+    final event = stored()!;
+    expect(event.kind, FeedbackKind.report);
+    expect(event.reasonType, '7');
+    // A blank note collapses to null instead of being stored as "no reason".
+    expect(event.reasonDesc, isNull);
+  });
+
+  test('report_after_block_upgrades_to_report', () async {
+    // The user blocked this author, then went back and reported them.
+    await sink.onAuthorBlocked(authorId: _authorId, commentText: 'their reply');
+    final putsAfterBlock = store.puts;
+
+    final outcome = await sink.onReported(
+      authorId: _authorId,
+      reasonType: '7',
+      reasonDesc: 'harassment',
+    );
+
+    expect(outcome, FeedbackOutcome.upgraded);
+    expect(store.puts, putsAfterBlock + 1);
+    final event = stored()!;
+    expect(event.kind, FeedbackKind.report);
+    expect(event.target, FeedbackTarget.author);
+    expect(event.targetId, _authorId);
+    expect(event.reasonType, '7');
+    expect(event.reasonDesc, 'harassment');
+    // One row per author, not a second one beside the block.
+    expect(store.values, hasLength(1));
+  });
+
+  test('sink_report_then_block_does_not_downgrade', () async {
+    await sink.onReported(
+      authorId: _authorId,
+      reasonType: '7',
+      reasonDesc: 'harassment',
+      commentText: 'their reply',
+    );
+    final putsAfterReport = store.puts;
+
+    final outcome = await sink.onAuthorBlocked(authorId: _authorId);
+
+    // A deliberate report outranks a block on the same author, so the block
+    // writes nothing: no "alreadyReported" flag is involved anywhere.
+    expect(outcome, FeedbackOutcome.downgraded);
+    expect(store.puts, putsAfterReport);
+    final event = stored()!;
+    expect(event.kind, FeedbackKind.report);
+    expect(event.occurredAtMs, _now);
+    expect(event.reasonType, '7');
+  });
+
+  test('report_failure_records_nothing', () async {
+    final failing = ReplyFeedbackSink(
+      recorder: FeedbackRecorder(
+        store: _ThrowingStore(),
+        account: _accountA,
+        nowMs: () => _now,
+      ),
+      scope: _accountA,
+      nowMs: () => _now,
+    );
+
+    expect(
+      await failing.onReported(
+        authorId: _authorId,
+        reasonType: '7',
+        reasonDesc: 'harassment',
+      ),
+      isNull,
+    );
+    expect(store.puts, 0);
+    expect(store.values, isEmpty);
+  });
+
+  test('report_from_a_foreign_scope_writes_nothing', () async {
+    final foreign = ReplyFeedbackSink(
+      recorder: recorder,
+      scope: _accountB,
+      nowMs: () => _now,
+    );
+
+    expect(
+      await foreign.onReported(authorId: _authorId, reasonType: '7'),
+      isNull,
+    );
+    expect(store.puts, 0);
+    expect(store.values, isEmpty);
+  });
+
   test('accessor_is_null_without_the_box', () {
     // NoAccount is the account that needs no cookie jar, so this asserts the
     // first gate the accessors apply: an unopened guard box.

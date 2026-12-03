@@ -2218,6 +2218,36 @@ class _ReplyItemGrpcState extends State<ReplyItemGrpc> {
                   },
                   targetMid: item.member.mid.toInt(),
                   scene: 3,
+                  onReportSucceeded: (reasonType, reasonDesc) {
+                    // Only after the platform accepted the report, never on a
+                    // failure branch, and never awaited: the report is already
+                    // done, so a ledger write must not turn it into an error.
+                    // The target is the AUTHOR — the same row "本地屏蔽" lands on
+                    // — so report(4) outranks block(3) and the two judgements
+                    // about one person cannot drift into two rows.
+                    final sink = contentGuardFeedbackSink(Accounts.reply);
+                    if (sink != null) {
+                      unawaited(
+                        sink.onReported(
+                          authorId: item.mid.toString(),
+                          reasonType: reasonType.toString(),
+                          reasonDesc: reasonDesc,
+                          commentText: item.content.message,
+                        ),
+                      );
+                    }
+                  },
+                  onLocalBlocked: () {
+                    final sink = contentGuardFeedbackSink(Accounts.reply);
+                    if (sink != null) {
+                      unawaited(
+                        sink.onAuthorBlocked(
+                          authorId: item.mid.toString(),
+                          commentText: item.content.message,
+                        ),
+                      );
+                    }
+                  },
                 );
               },
               minLeadingWidth: 0,

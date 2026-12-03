@@ -24,6 +24,16 @@ typedef OnReport =
       bool deleteComment,
     );
 
+/// Notified after the platform accepted a report, with the category and note
+/// the user submitted.
+///
+/// This dialog is a shared, feature-agnostic component: it must not learn what
+/// a caller does with a report, so it hands the outcome out through a callback
+/// instead of importing any recording layer. [reasonType] is the same int the
+/// dialog passed to [OnReport], so a caller cannot see a different category than
+/// the one that was actually submitted.
+typedef OnReportSucceeded = void Function(int reasonType, String? reasonDesc);
+
 Future<void> autoWrapReportDialog(
   BuildContext context,
   Map<String, Map<int, String>> options,
@@ -41,6 +51,8 @@ Future<void> autoWrapReportDialog(
   ReasonCheck contentRequired = _kReportCheck,
   Object? oid,
   Object? replyType,
+  OnReportSucceeded? onReportSucceeded,
+  VoidCallback? onLocalBlocked,
 }) {
   int? reasonType;
   String? reasonDesc;
@@ -347,6 +359,7 @@ Future<void> autoWrapReportDialog(
                 onPressed: () {
                   Get.back();
                   Pref.setBlackMid(mid());
+                  onLocalBlocked?.call();
                   onRemove?.call();
                 },
                 child: const Text('本地屏蔽'),
@@ -366,16 +379,22 @@ Future<void> autoWrapReportDialog(
                     (curRequired && key.currentState?.validate() != true)) {
                   return;
                 }
+                // Bound before the await: [reasonDesc] can still be edited
+                // while the request is in flight, so the callback must see the
+                // note that was actually submitted, not whatever is in the
+                // field when the response lands.
+                final curDesc = curWithContent ? reasonDesc : null;
                 SmartDialog.showLoading();
                 try {
                   final res = await onReport(
                     reasonType!,
-                    curWithContent ? reasonDesc : null,
+                    curDesc,
                     banUid,
                     deleteComment,
                   );
                   SmartDialog.dismiss();
                   if (res.isSuccess) {
+                    onReportSucceeded?.call(reasonType!, curDesc);
                     Get.back();
                     SmartDialog.showToast('举报成功');
                   } else {
