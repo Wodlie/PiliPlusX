@@ -48,6 +48,7 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
 import 'package:PiliPlus/pages/common/reply/reply_guard_live_policy.dart';
 import 'package:PiliPlus/services/content_guard/feedback/feedback_recorder.dart';
+import 'package:PiliPlus/services/content_guard/feedback/profile_repository.dart';
 import 'package:PiliPlus/services/content_guard/feedback/reply_feedback_sink.dart';
 import 'package:PiliPlus/services/content_guard/model/account_scope.dart';
 import 'package:PiliPlus/services/content_guard/model/account_scope_adapter.dart';
@@ -641,7 +642,12 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
         _guardAiScheduledVersions[key] = generation.toString() + '|' + version;
       }
     }
-    final request = AiBatchRequest(rows: plan.rows);
+    // Stance only: this list has no reliable subject title, and an absent field
+    // is better than a wrong one.
+    final request = AiBatchRequest(
+      rows: plan.rows,
+      stance: _aiStanceSummary(),
+    );
     final operator = AiReplyFilterOperator(
       transport: transport,
       modelId: aiModelId,
@@ -679,6 +685,34 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
           onDone: () => _dropAiSubscription(subscription),
         );
     _aiSubscription = subscription;
+  }
+
+  /// Stance summary to send with the batch, or null when it cannot be read.
+  ///
+  /// Read once per batch, never per row: the summary is a property of the
+  /// account, so a per-row read would cost one box scan per row for one answer.
+  /// Synchronous on purpose — [ProfileRepository.stanceSummary] is synchronous,
+  /// and awaiting here would open an async window between the decision to send
+  /// and the rows it sends.
+  ///
+  /// Null means **unknown**, not "this user has no stance": the transport then
+  /// omits the field, and a model can tell an absent field from an empty string.
+  /// Every failed read therefore degrades to null — a corrupt profile must never
+  /// be able to stop the static pass's rows from being judged.
+  ///
+  /// The summary is user-authored text and is never printed or logged here.
+  String? _aiStanceSummary() {
+    final guardBox = GStorage.contentGuard;
+    final bound = _boundAccount;
+    if (guardBox == null || bound == null) return null;
+    try {
+      return ProfileRepository(
+        store: HiveKeyValueStore(guardBox),
+        account: bound,
+      ).stanceSummary(maxRunes: AiBatchRequest.stanceMaxLength);
+    } on Object {
+      return null;
+    }
   }
 
   /// Forgets the finished subscription, keeping the batch token.

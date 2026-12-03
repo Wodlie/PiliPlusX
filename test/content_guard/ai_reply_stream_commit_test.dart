@@ -36,12 +36,23 @@ import 'package:PiliPlus/grpc/reply.dart' show ReplyGrpc;
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
 import 'package:PiliPlus/pages/common/reply/reply_guard_mixin.dart';
+import 'package:PiliPlus/services/content_guard/feedback/feedback_event.dart'
+    show FeedbackKind;
+import 'package:PiliPlus/services/content_guard/feedback/profile_atom.dart'
+    show ProfilePolarity;
+import 'package:PiliPlus/services/content_guard/feedback/profile_repository.dart';
+import 'package:PiliPlus/services/content_guard/model/account_scope.dart';
+import 'package:PiliPlus/services/content_guard/model/account_scope_adapter.dart'
+    show scopeOf;
 import 'package:PiliPlus/services/content_guard/operator/ai/ai_transport.dart';
 import 'package:PiliPlus/services/content_guard/source/ai_verdict_source.dart';
 import 'package:PiliPlus/services/content_guard/storage/content_guard_storage_keys.dart';
+import 'package:PiliPlus/services/content_guard/storage/key_value_store.dart';
+import 'package:PiliPlus/utils/accounts.dart' show Accounts;
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/storage_pref.dart' show Pref;
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -168,6 +179,29 @@ Future<void> _commit(
 Map<dynamic, dynamic> _guardStoreMap() =>
     Map<dynamic, dynamic>.from(GStorage.contentGuard!.toMap());
 
+/// Asserts the three pref gates of the shared fixture are open.
+///
+/// Five gates decide whether a batch is built: contentGuardEnabled,
+/// contentGuardAiEnabled, a transport, aiModelId and contentGuardAiEndpoint.
+/// `bind` supplies the transport and the model id; these three come from setUp.
+/// Asserting them keeps the invariant honest - a case whose own subject is a
+/// different gate must not be able to pass because a pref was left closed.
+void _expectPrefGatesOpen() {
+  expect(Pref.contentGuardEnabled, isTrue);
+  expect(Pref.contentGuardAiEnabled, isTrue);
+  expect(Pref.contentGuardAiEndpoint, isNotEmpty);
+}
+
+/// The profile repository of [scope], built the way the mixin builds it.
+///
+/// Same box and same account scope, never a fabricated one: the namespace the
+/// mixin reads is the durable id of the live session account, and a stand-in
+/// scope would put the atoms somewhere the batch never looks.
+ProfileRepository _profileOf(AccountScope scope) => ProfileRepository(
+  store: HiveKeyValueStore(GStorage.contentGuard!),
+  account: scope,
+);
+
 /// Prefix of the violation namespace, assembled without interpolation.
 final String _violationMarker =
     '.' + ContentGuardStorageKeys.violations + '.';
@@ -212,8 +246,19 @@ void main() {
     );
   });
 
+  // Five gates decide whether a batch is built: the feature switch, the AI
+  // opt-in, a transport, a model id and an endpoint. Transport and model id are
+  // controller state (`_GuardedController` / `bind`); the other three are prefs
+  // written here. Opening all three means every case starts out able to build a
+  // batch, so a case that expects one is failing on its own subject rather than
+  // on a gate nobody meant to close - the vacuity this file had before.
   setUp(() async {
     await GStorage.setting.put(SettingBoxKey.contentGuardEnabled, true);
+    await GStorage.setting.put(SettingBoxKey.contentGuardAiEnabled, true);
+    await GStorage.setting.put(
+      SettingBoxKey.contentGuardAiEndpoint,
+      'https://ai.example.com/v1',
+    );
     await GStorage.setting.put(
       SettingBoxKey.contentGuardSuggestionsEnabled,
       false,
@@ -265,6 +310,11 @@ void main() {
   }
 
   test('ai_disabled_by_default_changes_nothing', () async {
+    // This case tests two of the five gates: no transport and an empty model id.
+    // The feature switch, the opt-in and the endpoint must therefore be WIDE
+    // OPEN, or "nothing happened" would be the pref state talking instead of the
+    // missing transport the case is about.
+    _expectPrefGatesOpen();
     // (a) The mixin's own default: no transport, no model id. This is the
     // production state of the slice, so it must be the default and not merely a
     // field a test left null.
@@ -313,6 +363,9 @@ void main() {
     final fake = _FakeTransport();
     addTearDown(fake.dispose);
     final controller = bind(tag: 'empty-plan', transport: fake);
+    // Its subject is the blank-body rule, so all five gates must hold - otherwise
+    // "nothing sent" would be the closed gate talking, not the blank body.
+    expect(controller.aiGuardEnabled, isTrue);
     await controller.syncContentGuard();
 
     // A decided row whose body is blank: the static pass has a verdict for it, so
@@ -333,6 +386,9 @@ void main() {
     final fake = _FakeTransport();
     addTearDown(fake.dispose);
     final controller = bind(tag: 'first-verdict', transport: fake);
+    // It tests when a verdict lands, so all five gates must hold before a batch
+    // exists at all.
+    expect(controller.aiGuardEnabled, isTrue);
     await controller.syncContentGuard();
     await _commit(controller, <ReplyInfo>[
       _reply(id: 1001, message: 'a sharp comment'),
@@ -362,10 +418,16 @@ void main() {
   });
 
   test('stale_lease_or_edited_row_is_dropped', () async {
+    // (a) This half tests the feature switch as a GATE: it closes
+    // contentGuardEnabled mid-test and expects the lease to stop answering. Every
+    // gate must therefore be open first, and the restore below reopens only that
+    // one switch - the opt-in and the endpoint were never touched.
+    _expectPrefGatesOpen();
     // (a) The lease is gone before the verdict is emitted.
     final leaseFake = _FakeTransport();
     addTearDown(leaseFake.dispose);
     final leaseController = bind(tag: 'stale-lease', transport: leaseFake);
+    expect(leaseController.aiGuardEnabled, isTrue);
     await leaseController.syncContentGuard();
     await _commit(leaseController, <ReplyInfo>[
       _reply(id: 1001, message: 'a sharp comment'),
@@ -401,6 +463,9 @@ void main() {
     final editedFake = _FakeTransport();
     addTearDown(editedFake.dispose);
     final editedController = bind(tag: 'edited-row', transport: editedFake);
+    // (b) Its subject is the row-version check, so all five gates must hold: a
+    // closed gate would drop the verdict for the wrong reason.
+    expect(editedController.aiGuardEnabled, isTrue);
     await editedController.syncContentGuard();
     final rows = <ReplyInfo>[_reply(id: 3001, message: 'original body')];
     await _commit(editedController, rows);
@@ -438,6 +503,9 @@ void main() {
     final fake = _FakeTransport();
     addTearDown(fake.dispose);
     final controller = bind(tag: 'ledger', transport: fake);
+    // Its subject is the missing ledger write on back-fill, so all five gates
+    // must hold - with no batch there is no back-fill to observe.
+    expect(controller.aiGuardEnabled, isTrue);
     await controller.syncContentGuard();
     await _commit(controller, <ReplyInfo>[
       _reply(id: 4001, message: 'look https://gaoneng.bilibili.com/tetris/1'),
@@ -472,6 +540,9 @@ void main() {
     final fake = _FakeTransport();
     addTearDown(fake.dispose);
     final controller = bind(tag: 'no-refresh', transport: fake);
+    // It tests that a back-fill does not re-enter the commit path, so all five
+    // gates must hold before a verdict can land at all.
+    expect(controller.aiGuardEnabled, isTrue);
     await controller.syncContentGuard();
     await _commit(controller, <ReplyInfo>[
       _reply(id: 5001, message: 'a sharp comment'),
@@ -513,6 +584,9 @@ void main() {
     final fake = _FakeTransport();
     addTearDown(fake.dispose);
     final controller = bind(tag: 'blank-row', transport: fake);
+    // Its subject is the per-row blank-body rule, so all five gates must hold:
+    // the batch it asserts exists at all only if nothing upstream is closed.
+    expect(controller.aiGuardEnabled, isTrue);
     await controller.syncContentGuard();
     await _commit(controller, <ReplyInfo>[
       _reply(id: 6001, message: 'kept body'),
@@ -531,6 +605,9 @@ void main() {
     final fake = _FakeTransport();
     addTearDown(fake.dispose);
     final controller = bind(tag: 'partial', transport: fake);
+    // Its subject is partial failure handling, so all five gates must hold before
+    // there is a batch whose stream can fail.
+    expect(controller.aiGuardEnabled, isTrue);
     await controller.syncContentGuard();
     await _commit(controller, <ReplyInfo>[
       _reply(id: 7001, message: 'first sharp comment'),
@@ -569,6 +646,9 @@ void main() {
     final fake = _FakeTransport();
     addTearDown(fake.dispose);
     final controller = bind(tag: 'cancel', transport: fake);
+    // Its subject is cancellation on close, so all five gates must hold: there
+    // must be a live subscription for onClose to cancel.
+    expect(controller.aiGuardEnabled, isTrue);
     await controller.syncContentGuard();
     await _commit(controller, <ReplyInfo>[
       _reply(id: 8001, message: 'first sharp comment'),
@@ -599,6 +679,9 @@ void main() {
     final fake = _FakeTransport();
     addTearDown(fake.dispose);
     final controller = bind(tag: 'refresh', transport: fake);
+    // Its subject is a second batch after a cancel, so all five gates must hold
+    // for both the first and the re-scheduled batch to exist.
+    expect(controller.aiGuardEnabled, isTrue);
     await controller.syncContentGuard();
 
     final rows = <ReplyInfo>[
@@ -646,6 +729,9 @@ void main() {
     final fake = _FakeTransport();
     addTearDown(fake.dispose);
     final controller = bind(tag: 'append', transport: fake);
+    // Its subject is the per-row "already scheduled" mark across an append, so all
+    // five gates must hold for either batch to be built.
+    expect(controller.aiGuardEnabled, isTrue);
     await controller.syncContentGuard();
 
     final rows = <ReplyInfo>[
@@ -686,5 +772,111 @@ void main() {
       controller.contentGuardProjection!.forContentId('9102')!.isAllowed,
       isTrue,
     );
+  });
+
+  test('batch_carries_the_stance_summary_when_the_profile_has_atoms', () async {
+    // Its subject is what a batch carries, so all five gates must hold before
+    // there is a batch to inspect.
+    _expectPrefGatesOpen();
+
+    // The scope the batch reads: the durable namespace of the live session
+    // account, which is what the mixin's _boundAccount holds. Both sides are
+    // derived from it rather than each spelling the account id out.
+    final scope = scopeOf(Accounts.main);
+    final profile = _profileOf(scope);
+    await profile.add(
+      text: '讨厌剧透',
+      polarity: ProfilePolarity.against,
+      sourceKind: FeedbackKind.dislike,
+    );
+    await profile.add(
+      text: '喜欢硬核攻略',
+      polarity: ProfilePolarity.inFavor,
+      sourceKind: FeedbackKind.like,
+    );
+
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'stance-present', transport: fake);
+    await controller.syncContentGuard();
+    await _commit(controller, <ReplyInfo>[
+      _reply(id: 9201, message: 'a sharp comment'),
+    ]);
+
+    expect(fake.calls, hasLength(1));
+    final stance = fake.calls.single.stance;
+    expect(
+      stance,
+      isNotNull,
+      reason: 'a profile with atoms must reach the batch, not just the box',
+    );
+    // The exact value, not merely "something non-empty": a summary built by a
+    // helper of this test's own would prove nothing about what the mixin sends.
+    expect(stance, _profileOf(scope).stanceSummary());
+    expect(stance, isNotEmpty);
+    expect(
+      stance!.runes.length,
+      lessThanOrEqualTo(AiBatchRequest.stanceMaxLength),
+    );
+    // Both sentences survive: the summary is the profile's whole stance, so the
+    // weaker atom is not dropped by a length cut that never had to happen.
+    expect(stance, contains('讨厌剧透'));
+    expect(stance, contains('喜欢硬核攻略'));
+  });
+
+  test('batch_omits_stance_when_the_profile_is_empty', () async {
+    // Its subject is the empty profile, so all five gates must hold: a closed gate
+    // would omit the stance because no batch exists, which is not the claim here.
+    _expectPrefGatesOpen();
+
+    // No atom is written at all: an empty profile is the "unknown stance" the
+    // field must be absent for, never an empty string.
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'stance-empty', transport: fake);
+    await controller.syncContentGuard();
+    await _commit(controller, <ReplyInfo>[
+      _reply(id: 9301, message: 'a sharp comment'),
+    ]);
+
+    expect(fake.calls, hasLength(1));
+    expect(fake.calls.single.stance, isNull);
+  });
+
+  test('an_unreadable_profile_does_not_block_the_batch', () async {
+    // Its subject is a corrupt profile, so all five gates must hold: without them
+    // the batch is absent for an unrelated reason and this would pass vacuously.
+    _expectPrefGatesOpen();
+
+    // A row that cannot be decoded sits in this account's profile domain, under
+    // a key the repository will scan. It must cost the stance and nothing else:
+    // a corrupt profile that stopped the batch would silently stop AI judging
+    // for the whole list, and nothing in the UI reports that.
+    final scope = scopeOf(Accounts.main);
+    await GStorage.contentGuard!.put(
+      ContentGuardStorageKeys.entry(
+        ProfileRepository.domain,
+        scope.durableId,
+        'garbage',
+      ),
+      'garbage',
+    );
+
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'stance-corrupt', transport: fake);
+    await controller.syncContentGuard();
+    await _commit(controller, <ReplyInfo>[
+      _reply(id: 9401, message: 'a sharp comment'),
+    ]);
+
+    expect(
+      fake.calls,
+      hasLength(1),
+      reason: 'the batch must still be sent with an unreadable profile',
+    );
+    expect(fake.calls.single.stance, isNull);
+    expect(fake.calls.single.rows, hasLength(1));
+    expect(controller.guardAiLastFailureCode, isNull);
   });
 }
