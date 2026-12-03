@@ -58,6 +58,7 @@ import 'package:PiliPlus/pages/setting/pages/at_filter.dart';
 import 'package:PiliPlus/pages/setting/pages/bar_set.dart';
 import 'package:PiliPlus/pages/setting/pages/image_block.dart';
 import 'package:PiliPlus/pages/setting/pages/color_select.dart';
+import 'package:PiliPlus/pages/setting/pages/content_guard_profile.dart';
 import 'package:PiliPlus/pages/setting/pages/display_mode.dart';
 import 'package:PiliPlus/pages/setting/pages/font_setting.dart';
 import 'package:PiliPlus/pages/setting/pages/logs.dart';
@@ -196,5 +197,10 @@ class Routes {
     GetPage(name: '/bubble', page: () => const BubblePage()),
     // 会员状态管理（大会员状态 + 播放设备管理）
     GetPage(name: '/vipManage', page: () => const VipManagePage()),
+    // 立场画像（ContentGuard 积累的立场短句：查看 / 改 / 停用 / 删除 / 清空）
+    GetPage(
+      name: '/contentGuardProfile',
+      page: () => const ContentGuardProfilePage(),
+    ),
   ];
 }

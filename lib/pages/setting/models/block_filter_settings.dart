@@ -282,6 +282,18 @@ List<SettingsModel> get blockFilterSettings => [
         ? null
         : _showContentGuardAiCredentialsDialog,
   ),
+  NormalModel(
+    title: '立场画像',
+    leading: const Icon(Icons.notes_outlined),
+    // 与「AI 判定服务配置」同款：box 打不开就整条入口不可点，提示里直接说
+    // 不可用，而不是让用户点进去看一个空页面。
+    getSubtitle: () => GStorage.contentGuard == null
+        ? '独立存储不可用，暂时无法查看立场画像'
+        : '查看、修改或删除系统为你积累的立场短句；AI 判定会把它作为你的偏好参考',
+    onTap: GStorage.contentGuard == null
+        ? null
+        : (context, setState) => Get.toNamed('/contentGuardProfile'),
+  ),
   getBanWordModel(
     title: '评论关键词过滤',
     key: SettingBoxKey.banWordForReply,
