@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo;
 import 'package:PiliPlus/http/reply.dart';
+import 'package:PiliPlus/pages/common/reply/reply_guard_feedback.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
@@ -44,6 +47,22 @@ class ZanButtonGrpc extends StatelessWidget {
       if (context.mounted) {
         (context as Element).markNeedsBuild();
       }
+      // Recorded after the tap has already succeeded, and never awaited: a
+      // feedback write that failed or hung must not reach the user, and
+      // "isDislike" is the state BEFORE this click, so an already-disliked
+      // comment is the one being un-disliked. The account is Accounts.reply
+      // because that is the one ReplyHttp.hateReply sends with.
+      final sink = contentGuardFeedbackSink(Accounts.reply);
+      if (sink != null) {
+        unawaited(
+          sink.onDislikeToggled(
+            undisliking: isDislike,
+            commentId: rpid.toString(),
+            authorId: replyItem.mid.toString(),
+            commentText: replyItem.content.message,
+          ),
+        );
+      }
     } else {
       res.toast();
     }
@@ -79,6 +98,19 @@ class ZanButtonGrpc extends StatelessWidget {
       }
       if (context.mounted) {
         (context as Element).markNeedsBuild();
+      }
+      // As in onHateReply: after the success, unawaited, Accounts.reply.
+      // "isLike" is the pre-click state, so a liked comment is being un-liked.
+      final sink = contentGuardFeedbackSink(Accounts.reply);
+      if (sink != null) {
+        unawaited(
+          sink.onLikeToggled(
+            unliking: isLike,
+            commentId: rpid.toString(),
+            authorId: replyItem.mid.toString(),
+            commentText: replyItem.content.message,
+          ),
+        );
       }
     } else {
       res.toast();
