@@ -30,6 +30,7 @@
 library;
 
 import 'package:PiliPlus/services/content_guard/model/content_presentation.dart';
+import 'package:PiliPlus/services/content_guard/source/ai_verdict_source.dart';
 
 /// Presentation of one comment row.
 ///
@@ -49,6 +50,7 @@ final class ReplyPresentation {
     this.explanation,
     this.suggestionId,
     this.showSuggestionCard = false,
+    this.isAiDeemphasized = false,
   });
 
   /// Translates one [ContentPresentation] into a comment row.
@@ -74,6 +76,12 @@ final class ReplyPresentation {
     explanation: presentation.explanation,
     suggestionId: suggestionId ?? presentation.suggestionId,
     showSuggestionCard: showSuggestionCard,
+    // Projected from the decision-layer tags rather than passed in: the marker
+    // is produced by a rule, so re-deriving it here from the same set is what
+    // keeps the two views of one decision from disagreeing.
+    isAiDeemphasized: presentation.tags.contains(
+      AiVerdictSource.deemphasizedTag,
+    ),
   );
 
   /// The row that exists before any decision has landed.
@@ -126,6 +134,15 @@ final class ReplyPresentation {
 
   /// Whether a suggestion card renders at this row.
   final bool showSuggestionCard;
+
+  /// Whether the body is drawn de-emphasised because an AI verdict said
+  /// "suspect" or hedged.
+  ///
+  /// A display hint only: the row is [PresenterState.allowed], it is still
+  /// tappable, still long-pressable and still occupies its slot. It is never
+  /// true on an uncertain, collapsed, hidden, masked or manually restored row —
+  /// the composer strips the marker outside the normal-display branch.
+  final bool isAiDeemphasized;
 
   /// Whether the comment body is drawn.
   ///
@@ -207,6 +224,7 @@ final class ReplyPresentation {
           explanation == other.explanation &&
           suggestionId == other.suggestionId &&
           showSuggestionCard == other.showSuggestionCard &&
+          isAiDeemphasized == other.isAiDeemphasized &&
           _setEquals(reasonCodes, other.reasonCodes) &&
           _setEquals(maskedMediaIds, other.maskedMediaIds);
 
@@ -221,6 +239,7 @@ final class ReplyPresentation {
     explanation,
     suggestionId,
     showSuggestionCard,
+    isAiDeemphasized,
     Object.hashAllUnordered(reasonCodes),
     Object.hashAllUnordered(maskedMediaIds),
   );
@@ -231,6 +250,7 @@ final class ReplyPresentation {
       'ReplyPresentation($contentId, ${state.wireName}, '
       'version: $contentVersion, generation: $generation, '
       'placeholder: $isPlaceholder, cards: $showSuggestionCard, '
+      'aiDeemphasized: $isAiDeemphasized, '
       'codes: $reasonCodes, masked: $maskedMediaIds)';
 }
 

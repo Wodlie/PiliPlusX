@@ -36,13 +36,23 @@ import 'package:crypto/crypto.dart';
 ///
 /// ## When there is no stable identity
 ///
-/// [durableIdOfMid] returns null for a non-positive mid, which is what a tourist
-/// or an anonymous session carries. [durableId] then falls back to [id]: the
-/// guest keeps the conservative, credential-isolated namespace it always had, so
-/// two guests can never be merged into one persisted owner and no opaque hash is
-/// ever *inferred* to be an account. The same fallback applies to a scope built
-/// by hand through the bare `const AccountScope(id: ..., isGuest: ...)`
-/// constructor, which keeps every existing caller working unchanged.
+/// [durableIdOfMid] returns null for a non-positive mid, which is what an
+/// anonymous session carries, and two different outcomes follow:
+///
+/// * a live anonymous session — built through the adapter — persists into the
+///   one fixed, device-local bucket [localGuestDurableId]. Its [id] keeps
+///   rotating with every buvid, cookie and device change, so nothing cached
+///   under an old credential generation is ever reused, while the ledger and
+///   the accepted/rejected suggestion decisions survive that rotation;
+/// * a scope built by hand through the bare
+///   `const AccountScope(id: ..., isGuest: ...)` constructor keeps the older
+///   conservative fallback where [durableId] *is* [id], so every existing
+///   caller behaves exactly as before.
+///
+/// Neither form is an account identity: no opaque hash is ever *inferred* to be
+/// a mid, [hasStableDurableId] is false for both, and the durable-scope
+/// migration therefore neither migrates guest state nor merges it into a real
+/// mid's namespace.
 ///
 /// ## Why this file has no app imports
 ///
@@ -56,7 +66,9 @@ final class AccountScope {
   /// [durableId] is optional so the pre-existing
   /// `const AccountScope(id: ..., isGuest: ...)` call sites keep their exact
   /// behaviour: without it the durable identity *is* [id], i.e. the record
-  /// namespace is unchanged for that caller.
+  /// namespace is unchanged for that caller. Anonymous sessions get their fixed
+  /// bucket through [AccountScope.forLocalGuest] instead of this constructor,
+  /// because the constructor cannot pick a value that is both const and fixed.
   const AccountScope({
     required this.id,
     required this.isGuest,
@@ -74,7 +86,10 @@ final class AccountScope {
   /// keys and persisted evidence stamp ids minted by this function, so adding,
   /// reordering or re-encoding an argument would invalidate all of them. The
   /// durable identity is derived separately and never from these arguments, so
-  /// rotating any of them cannot move a user's saved state.
+  /// rotating any of them cannot move a user's saved state. This function is
+  /// also not where a guest gets its fixed bucket: with `isLogin` false it
+  /// returns the older `durableId == id` fallback, and the mapping happens in
+  /// `account_scope_adapter.dart`.
   factory AccountScope.fromIdentityMaterial({
     required int mid,
     required bool isLogin,
@@ -101,6 +116,20 @@ final class AccountScope {
     );
   }
 
+  /// Builds the scope of a live anonymous session: the rotating [requestId] as
+  /// the request identity, and the one fixed [localGuestDurableId] as the
+  /// persistence identity.
+  ///
+  /// Exists instead of a `fromIdentityMaterial` branch so that the frozen
+  /// argument set and [id] formula stay untouched, and so that a caller holding
+  /// only the request digest can build the same scope.
+  factory AccountScope.forLocalGuest({required String requestId}) =>
+      AccountScope(
+        id: requestId,
+        isGuest: true,
+        durableId: localGuestDurableId,
+      );
+
   /// Version marker mixed into the request digest so a future scope definition
   /// cannot collide with ids minted by this one.
   static const String _digestSalt = 'contentguard.account.scope.v1';
@@ -116,6 +145,19 @@ final class AccountScope {
 
   /// Prefix of every request (credential-generation) identity.
   static const String requestIdPrefix = 'cgs1_';
+
+  /// Prefix of the fixed local guest bucket. It shares no prefix with
+  /// [durableIdPrefix] on purpose: `cgd1_` means "derived from a real mid"
+  /// everywhere it is tested, and a guest bucket must never pass for one.
+  static const String localGuestIdPrefix = 'cgl1_';
+
+  /// The single durable namespace every anonymous session on this device
+  /// persists into.
+  ///
+  /// Fixed on purpose: a guest has no mid, so the only alternative was keying
+  /// its violations and suggestion decisions by the rotating request identity —
+  /// which discarded them on every buvid or cookie refresh.
+  static const String localGuestDurableId = 'cgl1_local_guest';
 
   /// Durable persistence identity of [mid], or null when [mid] is not a real
   /// logged-in mid.
@@ -160,13 +202,20 @@ final class AccountScope {
   /// Opaque, path-safe digest of the **durable persistence identity**.
   ///
   /// Stable for one logged-in mid across credential, device and platform
-  /// rotation; equals [id] when no verifiable mid was available (guests, and
-  /// scopes built by hand without a durable identity).
+  /// rotation. A live anonymous session carries [localGuestDurableId] here;
+  /// a scope built by hand without a durable identity still equals [id].
   String get durableId => _durableId ?? id;
 
-  /// Whether [durableId] is a real account-level identity rather than the
-  /// conservative fallback to [id].
-  bool get hasStableDurableId => _durableId != null;
+  /// Whether [durableId] names a real account-level identity.
+  ///
+  /// Derived from the value rather than from a separate flag so there is no
+  /// second source of truth to keep in sync: [durableIdPrefix] means "derived
+  /// from a real mid", while the fixed-but-not-an-account [localGuestIdPrefix]
+  /// bucket is stable yet still not an owner. Every consumer reading this as
+  /// "the durable-scope migration may run" — `durable_scope_bootstrap` and
+  /// `durable_scope_migration` — therefore keeps skipping guests.
+  bool get hasStableDurableId =>
+      _durableId != null && !_durableId!.startsWith(localGuestIdPrefix);
 
   /// Whether two scopes persist into the same namespace.
   bool sharesDurableNamespaceWith(AccountScope other) =>

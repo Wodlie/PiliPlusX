@@ -25,12 +25,25 @@ import 'package:PiliPlus/utils/accounts/account_health.dart';
 ///   alone, so saved violations, corrections and suggestion decisions survive
 ///   that rotation.
 ///
-/// A non-positive mid (tourist, anonymous, a login record whose mid could not be
-/// resolved) yields no durable identity, and the scope falls back to the
-/// isolated request identity. Nothing here ever infers an owner from a hash.
+/// A live anonymous session gets the same rotating [AccountScope.id] as any
+/// other scope, but its persistence identity is the fixed [localGuestDurableId]
+/// bucket instead of the request identity, so a guest's violation ledger and
+/// suggestion decisions survive a buvid, cookie or device refresh.
+///
+/// Why the two rules differ: the request identity **must** keep rotating,
+/// because it keys transient work — a decision, a presentation, an anchor —
+/// and reusing one across a credential change would hand an old answer to a
+/// new session. The persistence identity **must not** rotate, for the same
+/// reason in reverse: state the user acted on cannot be thrown away because
+/// the app minted a fresh buvid. So a guest is stable-but-not-an-account:
+/// [localGuestDurableId] is fixed, yet [AccountScope.hasStableDurableId] is
+/// false for it, which keeps the durable-scope migration from treating the
+/// bucket as a real mid.
+///
+/// Nothing here ever infers an owner from a hash.
 AccountScope scopeOf(Account account) {
   final identity = AccountHealthIdentity.capture(account);
-  return AccountScope.fromIdentityMaterial(
+  final request = AccountScope.fromIdentityMaterial(
     mid: identity.mid,
     isLogin: identity.isLogin,
     accessKey: identity.accessKey,
@@ -39,6 +52,10 @@ AccountScope scopeOf(Account account) {
     deviceDigest: identity.deviceDigest,
     cookieDigest: identity.cookieDigest,
   );
+  if (identity.isLogin) {
+    return request;
+  }
+  return AccountScope.forLocalGuest(requestId: request.id);
 }
 
 /// Durable persistence identity of [account], or null when it has no verifiable

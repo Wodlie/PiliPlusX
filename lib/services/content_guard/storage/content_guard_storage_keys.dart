@@ -14,6 +14,44 @@ abstract final class ContentGuardStorageKeys {
   /// Segment separator.
   static const String separator = '.';
 
+  /// Name of the dedicated Hive box this namespace lives in.
+  ///
+  /// ContentGuard owns a box of its own instead of sharing `localCache`: that box
+  /// is a discardable cache (evicted, compacted and cleared wholesale), while an
+  /// account's ledger and its accepted/rejected decisions are durable state. One
+  /// box for both makes a cache reset delete records it never owned.
+  static const String boxName = 'contentGuard';
+
+  /// Move-control key, written into the **target** box only.
+  ///
+  /// Not a namespace member: it carries no separator suffix and is excluded from
+  /// every source scan, so it can never be mistaken for a `contentGuard.*` entry
+  /// that still needs importing.
+  static const String boxMoveMarker =
+      'contentGuard._meta.boxMove.localCache.v1';
+
+  /// API key for the user-configured AI endpoint; written into this box only.
+  ///
+  /// `_meta` is not a domain: this key carries no account scope, never goes
+  /// through [entry], and lives here instead of in `setting` because
+  /// `GStorage.exportAllSettings()` exports `setting` — a key that a WebDAV
+  /// backup can carry off the device is not a secret. It is also not
+  /// `SettingBoxKey.aiSummaryApiKey`: that key is inside `setting` and is
+  /// therefore exported today.
+  ///
+  /// Must be excluded by every scan over the `contentGuard.` prefix, the same way
+  /// [boxMoveMarker] is: it is control state of this box, not a record.
+  static const String aiApiKey = 'contentGuard._meta.aiApiKey';
+
+  /// Copy of every source key is complete; the source has not been pruned yet.
+  static const String boxMoveCopying = 'copying';
+
+  /// Copy finished — a resumed pass only runs the prune stage.
+  static const String boxMoveCopied = 'copied';
+
+  /// Prune finished; nothing is left to do for this source box.
+  static const String boxMoveDone = 'done';
+
   static const String rules = 'rules';
   static const String operators = 'operators';
   static const String decisions = 'decisions';

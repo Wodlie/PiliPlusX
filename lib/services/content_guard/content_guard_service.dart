@@ -564,11 +564,18 @@ final class ContentGuardService {
   /// The short-circuit is deliberately here rather than inside the pipeline:
   /// the pipeline is a pure composition that has no notion of a master switch,
   /// and a caller that built the pipeline by hand never asked for one.
+  ///
+  /// [recordLedger] is forwarded to the pipeline unchanged: false runs the pass
+  /// for display only and writes no violation record and no suggestion. It is
+  /// not gated on [featureEnabled] — a switched-off service already records
+  /// nothing, so the two are independent reasons to end up with a null
+  /// [PipelineResult.violation].
   Future<PipelineResult> evaluate(
     GuardContent content, {
     ManualOverride manualOverride = ManualOverride.none,
     bool authorWhitelisted = false,
     bool authorFollowed = false,
+    bool recordLedger = true,
   }) {
     if (!featureEnabled) {
       return Future<PipelineResult>.value(_disabledResult(content));
@@ -578,6 +585,7 @@ final class ContentGuardService {
       manualOverride: manualOverride,
       authorWhitelisted: authorWhitelisted,
       authorFollowed: authorFollowed,
+      recordLedger: recordLedger,
     );
   }
 

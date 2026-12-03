@@ -599,6 +599,33 @@ abstract final class Pref {
     max: 365,
   );
 
+  /// 是否允许把评论正文发到用户自己填的 AI 端点。
+  ///
+  /// 默认关闭，且只是三道闸门之一：端点与模型为空、或没有任何 transport 时，
+  /// 打开它也不会发起判定（见 reply_guard_mixin 的 aiGuardEnabled）。
+  static bool get contentGuardAiEnabled =>
+      _setting.get(SettingBoxKey.contentGuardAiEnabled) == true;
+
+  /// 用户填写的完整端点 URL；空串表示未配置，没有内置默认值。
+  ///
+  /// trim 过的：纯空白必须和空串给出同一个答案。`aiGuardEnabled` 用
+  /// `isNotEmpty` 判断它，构造 transport 时用的也是这一份值 —— 不 trim 的话，
+  /// 「用户敲了几个空格」会被门禁算成已配置，provider 拿一个空白 URL 去发请求。
+  static String get contentGuardAiEndpoint =>
+      _setting
+          .get(SettingBoxKey.contentGuardAiEndpoint, defaultValue: '')
+          .trim();
+
+  /// 用户填写的模型名，也是判定口径的唯一来源。
+  ///
+  /// 三处都读它：控制器的 `aiModelId` 与 `_buildAiTransport`（见 1C-5b），以及
+  /// `syncContentGuard` 的装配复用比较 —— 换模型等于换判定口径，规则集不能沿用
+  /// 上一次的。同样 trim：空白模型名不是模型名。
+  static String get contentGuardAiModel =>
+      _setting
+          .get(SettingBoxKey.contentGuardAiModel, defaultValue: '')
+          .trim();
+
   static int _contentGuardInt(
     Object? value, {
     required int defaultValue,

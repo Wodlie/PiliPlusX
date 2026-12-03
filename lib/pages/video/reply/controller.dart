@@ -1,8 +1,8 @@
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
-    show MainListReply, ReplyInfo;
-import 'package:PiliPlus/grpc/fold_list_req_ext.dart';
+    show FoldCard, FoldListResp, MainListReply, ReplyInfo;
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/grpc/reply.dart';
+import 'package:PiliPlus/http/content_guard_ai_provider.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models_new/dynamic/dyn_mention/item.dart';
 import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
@@ -12,8 +12,13 @@ import 'package:PiliPlus/pages/common/reply/vote/reply_vote_mixin.dart';
 import 'package:PiliPlus/pages/common/root_reply_controller.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/pages/video/reply_reply/view.dart';
+import 'package:PiliPlus/services/content_guard/operator/ai/ai_transport.dart';
+import 'package:PiliPlus/services/content_guard/storage/ai_credentials.dart';
+import 'package:PiliPlus/services/content_guard/storage/key_value_store.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/reply_scheme_helper.dart';
+import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/widgets.dart' show BoxConstraints, WidgetsBinding;
 import 'package:get/get.dart';
@@ -80,7 +85,7 @@ class VideoReplyController extends RootReplyController
 
   @override
   Future<LoadingState<FoldListResp>> fetchFoldList(String offset) =>
-      ReplyGrpc.foldListForMixin(
+      ReplyGrpc.foldList(
         type: videoCtr.videoType.replyType,
         oid: rootOid,
         offset: offset,
@@ -106,6 +111,57 @@ class VideoReplyController extends RootReplyController
 
   @override
   dynamic get sourceId => IdUtils.av2bv(videoCtr.aid);
+
+  // ===== AI 远程判定（切片 1C-5b）：按设置构造真实传输 =====
+  // 这里是唯一读取 endpoint/key/model 的地方：三者都只用于构造 provider，
+  // 不写进任何日志、异常消息或 toString —— 本地文件与崩溃报告都不该出现它们。
+
+  /// 判定用的模型名。来源固定为设置项，与 [syncContentGuard] 的复用比较同源：
+  /// 列表若用 A 模型判定，owner 就必须是按 A 模型装配的那一份。
+  @override
+  String get aiModelId => Pref.contentGuardAiModel;
+
+  AiVerdictTransport? _aiTransport;
+  String? _aiTransportKey;
+
+  @override
+  AiVerdictTransport? get aiVerdictTransport => _buildAiTransport();
+
+  /// 五项门禁齐备时返回 provider，否则 null。
+  ///
+  /// 同步方法而不是 Future：[aiGuardEnabled] 是同步 getter，读本 getter 两次
+  /// 判断门禁；[syncContentGuard] 又在 `await owner.rebuild` 之前读取它来决定
+  /// 是否挂上 AI 规则。读设置本身没有任何异步部分，包成 Future 只会让这几处
+  /// 调用各自变成两拍，门禁在 await 边界前后给出的答案就可能不同。
+  ///
+  /// 实例缓存：一次列表提交会连读几次（[syncContentGuard] 的门禁判定、
+  /// `_scheduleAiVerdicts` 的门禁与取用），每次取 getter 都新建一个 provider
+  /// 就是纯浪费。缓存键含 endpoint/key/model —— 任一变化都丢弃旧实例：旧实例
+  /// 仍带着旧端点与旧密钥，复用它等于用过期凭证发请求。
+  AiVerdictTransport? _buildAiTransport() {
+    final endpoint = Pref.contentGuardAiEndpoint;
+    final model = Pref.contentGuardAiModel;
+    final box = GStorage.contentGuard;
+    if (!Pref.contentGuardAiEnabled || endpoint.isEmpty || model.isEmpty) {
+      return null;
+    }
+    if (box == null) return null;
+    // The key lives in the dedicated ContentGuard box, not in `Pref`: that box
+    // is outside `exportAllSettings`, so a WebDAV backup cannot carry it off
+    // the device.
+    final key = AiCredentials.read(HiveKeyValueStore(box));
+    if (key == null || key.isEmpty) return null;
+    final cacheKey = endpoint + '|' + model + '|' + key;
+    if (_aiTransport != null && _aiTransportKey == cacheKey) {
+      return _aiTransport;
+    }
+    _aiTransportKey = cacheKey;
+    return _aiTransport = ContentGuardAiProvider(
+      endpoint: endpoint,
+      apiKey: key,
+      model: model,
+    );
+  }
 
   @override
   void onAnimRootReply(ReplyInfo rootReply) {

@@ -5,11 +5,16 @@ import 'package:PiliPlus/grpc/fold_list_req_ext.dart' as fold_ext;
 import 'package:PiliPlus/grpc/grpc_req.dart';
 import 'package:PiliPlus/grpc/url.dart';
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/services/content_guard/model/block_reason_hit.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/accounts/account_health.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:fixnum/fixnum.dart';
+
+// Domain-owned vocabulary: re-exported so grpc-side callers keep both names.
+export 'package:PiliPlus/services/content_guard/model/block_reason_hit.dart'
+    show BlockReasonHit, BlockReasonKind;
 
 final class ReplyNormalizedBody {
   const ReplyNormalizedBody({
@@ -241,21 +246,32 @@ abstract final class ReplyGrpc {
         (rune >= 0xFF41 && rune <= 0xFF5A);
   }
 
-  static String? checkBlockReason(ReplyInfo reply) {
+  /// Every static rule that fires for [reply], lazily and in evaluation order.
+  /// A caller that only needs the verdict must not materialise the whole list:
+  /// the generator suspends after the first hit exactly like the old short cut.
+  static Iterable<BlockReasonHit> collectBlockReasonHits(
+    ReplyInfo reply,
+  ) sync* {
     // Strategy 1: Keyword filter
     if (enableFilter && replyRegExp.hasMatch(reply.content.message)) {
-      return '关键词过滤：命中 $replyRegExp';
+      yield BlockReasonHit(
+        BlockReasonKind.keyword,
+        '关键词过滤：命中 $replyRegExp',
+      );
     }
 
     // Strategy 2: Goods (带货)
     if (antiGoodsReply && _needRemoveGoodGrpc(reply)) {
-      return '带货评论';
+      yield const BlockReasonHit(BlockReasonKind.goods, '带货评论');
     }
 
     // Strategy 3: Level
     final level = reply.member.level.toInt();
     if (minLevelForReply > 0 && level < minLevelForReply) {
-      return '用户等级不足：Lv$level < Lv$minLevelForReply';
+      yield BlockReasonHit(
+        BlockReasonKind.level,
+        '用户等级不足：Lv$level < Lv$minLevelForReply',
+      );
     }
 
     // Strategy 4: @ filter
@@ -282,14 +298,20 @@ abstract final class ReplyGrpc {
                   normalized.bodyWithoutMentions,
                 ).isEmpty;
             if (isPureAtHit) {
-              return '低质量@评论：纯@无正文';
+              yield const BlockReasonHit(
+                BlockReasonKind.mentionPureAt,
+                '低质量@评论：纯@无正文',
+              );
             }
           }
 
           if (hasAtCountRule &&
               atCountThreshold > 0 &&
               structuredAtCount >= atCountThreshold) {
-            return '低质量@评论：@数量过多($structuredAtCount)';
+            yield BlockReasonHit(
+              BlockReasonKind.mentionTooManyAt,
+              '低质量@评论：@数量过多($structuredAtCount)',
+            );
           }
 
           if (hasBodyLengthRule) {
@@ -297,7 +319,10 @@ abstract final class ReplyGrpc {
               reply,
             );
             if (normalizedBody.effectiveLength <= bodyLengthThreshold) {
-              return '低质量@评论：正文过短';
+              yield const BlockReasonHit(
+                BlockReasonKind.mentionBodyTooShort,
+                '低质量@评论：正文过短',
+              );
             }
           }
         }
@@ -306,11 +331,13 @@ abstract final class ReplyGrpc {
     // Strategy 5: Local blacklist
     final mid = reply.mid.toInt();
     if (mid > 0 && GlobalData().blackMids.contains(mid)) {
-      return '黑名单用户';
+      yield const BlockReasonHit(BlockReasonKind.blacklist, '黑名单用户');
     }
-
-    return null;
   }
+
+  /// The single first verdict, kept byte-for-byte identical for old callers.
+  static String? checkBlockReason(ReplyInfo reply) =>
+      collectBlockReasonHits(reply).firstOrNull?.legacyText;
 
   static bool isClientBlocked(ReplyInfo reply) =>
       _blockedReasons.containsKey(reply.id.toInt());

@@ -7,9 +7,9 @@
 /// unknown field name and ill-typed literal is a [RuleSchemaException] carrying
 /// a stable code and a JSON path.
 ///
-/// Decoding accepts exactly `RuleSchema.currentSchemaVersion». Older documents go
-/// through `rule_migration.dart» first; newer ones are rejected — a rule written
-/// for a later schema cannot be guessed at by this build (plan-core section 2.4).
+/// Decoding accepts exactly `RuleSchema.currentSchemaVersion». Older documents are
+/// rejected — this build carries no upgrade chain — and neither are newer ones: a
+/// rule written for a later schema cannot be guessed at (plan-core section 2.4).
 library;
 
 import 'dart:convert';
@@ -100,10 +100,10 @@ abstract final class RuleSchema {
   /// Version this build authors, reads and evaluates.
   static const int currentSchemaVersion = 1;
 
-  /// Oldest version `rule_migration.dart» can still upgrade.
+  /// Oldest version this build still recognises in a document.
   ///
-  /// v0 documents predate the mandatory unknown/error actions; the shipped chain
-  /// upgrades them. Anything older than this is rejected instead of guessed at.
+  /// v0 documents predate the mandatory unknown/error actions; no upgrade chain is
+  /// shipped, so a v0 document is rejected by [decode] rather than guessed at.
   static const int minimumSchemaVersion = 0;
 
   /// Decodes one rule document.
@@ -189,7 +189,7 @@ abstract final class RuleSchema {
         path: versionPath,
         message:
             'schema version $version is not the supported version '
-            '$currentSchemaVersion; decode through RuleMigrator instead',
+            '$currentSchemaVersion; this build does not upgrade older documents',
       );
     }
 

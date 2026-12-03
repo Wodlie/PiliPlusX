@@ -53,11 +53,17 @@ import 'package:PiliPlus/services/content_guard/model/content_context.dart';
 import 'package:PiliPlus/services/content_guard/model/content_types.dart';
 import 'package:PiliPlus/services/content_guard/model/guard_content.dart';
 import 'package:PiliPlus/services/content_guard/model/media_ref.dart';
+import 'package:PiliPlus/services/content_guard/operator/ai/ai_reply_batch_plan.dart';
+import 'package:PiliPlus/services/content_guard/operator/ai/ai_reply_filter_operator.dart';
+import 'package:PiliPlus/services/content_guard/operator/ai/ai_transport.dart';
+import 'package:PiliPlus/services/content_guard/operator/ai/ai_verdict.dart';
 import 'package:PiliPlus/services/content_guard/owner/content_guard_owner.dart';
 import 'package:PiliPlus/services/content_guard/presenter/presenter.dart';
+import 'package:PiliPlus/services/content_guard/source/ai_verdict_source.dart';
 import 'package:PiliPlus/services/content_guard/slice/content_guard_pipeline.dart'
     show PipelineResult;
 import 'package:PiliPlus/services/content_guard/source/static_reply_source.dart';
+import 'package:PiliPlus/services/content_guard/storage/content_guard_box_move.dart';
 import 'package:PiliPlus/services/content_guard/storage/key_value_store.dart';
 import 'package:PiliPlus/services/content_guard/suggestion/suggestion_anchor.dart';
 import 'package:PiliPlus/services/content_guard/suggestion/suggestion_policy.dart';
@@ -83,9 +89,72 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
   int _guardThreshold = 0;
   int _guardWindowDays = 0;
   String _guardFilterRevision = '';
+  bool _guardAiEnabled = false;
+  bool _guardAiOptIn = false;
+  String _guardAiEndpoint = '';
+  String _guardAiModel = '';
   ReplyGuardListState<ReplyInfo>? _guardState;
   Worker? _guardWorker;
   AccountScope? _boundAccount;
+
+  // --- AI batch judging (slice 1C-3) -----------------------------------------
+
+  /// Transport the AI pass sends through, or null.
+  ///
+  /// Null is the default and the only production value in this slice: with no
+  /// transport [aiGuardEnabled] is false, not one line of the AI path runs, and
+  /// the list behaves exactly as it did before this slice.
+  AiVerdictTransport? get aiVerdictTransport => null;
+
+  /// Model id this list judges with; empty while no transport is wired.
+  String get aiModelId => '';
+
+  /// Whether the AI pass may run for this list at all.
+  ///
+  /// Every gate must hold: the feature itself, the user's explicit opt-in, a
+  /// transport, a model id and a configured endpoint. Opt-in defaults to false
+  /// and the endpoint to empty, so a user who never filled these in cannot have
+  /// a comment body leave the device — an upgrade alone must not start sending.
+  ///
+  /// [aiModelId] stays a controller-owned getter (see 1C-5b): reading
+  /// `Pref.contentGuardAiModel` here as well would give one value two sources,
+  /// and the list would judge with a model the owner was never rebuilt for.
+  bool get aiGuardEnabled =>
+      Pref.contentGuardEnabled &&
+      Pref.contentGuardAiEnabled &&
+      aiVerdictTransport != null &&
+      aiModelId.isNotEmpty &&
+      Pref.contentGuardAiEndpoint.isNotEmpty;
+
+  /// Pulse incremented every time an AI verdict lands on a row of this list.
+  ///
+  /// The views subscribe to this instead of calling `loadingState.refresh()`: a
+  /// refresh re-enters `ever -> _onGuardCommit -> evaluateGuardRows`, which would
+  /// feed the AI back-fill straight back into the static pass.
+  final RxInt guardAiRevision = 0.obs;
+
+  /// Stable code of the last failed batch; never the transport's own message.
+  String? guardAiLastFailureCode;
+
+  /// The batch whose results may still land, or null.
+  ///
+  /// Compared by identity: a retire, a close, a replaced list or a new schedule
+  /// clears it, and a callback that finds another token drops its result.
+  Object? _aiBatchToken;
+
+  StreamSubscription<AiCallResult>? _aiSubscription;
+
+  /// Payload revision each row was put in a batch for.
+  ///
+  /// Keyed by content id and version: the same text is never sent twice, while a
+  /// row whose text moved counts as a different row.
+  final Map<String, String> _guardAiScheduledVersions = <String, String>{};
+
+  /// Serializes the back-fill chain.
+  ///
+  /// One verdict is applied before the next is looked at, so a late result of the
+  /// same row cannot overwrite what an earlier one already wrote.
+  Future<void> _aiSerialChain = Future<void>.value();
 
   /// Display index per content id, rebuilt on every commit.
   ///
@@ -204,6 +273,18 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
       _retireGuard();
       return false;
     }
+    final guardBox = GStorage.contentGuard;
+    // An open box is NOT a ready namespace: a move interrupted mid-copy leaves the
+    // target holding only part of the ledger, and counting on it would quietly
+    // under-report violations (an author never reaches the suggestion threshold
+    // instead of being suggested). Only a finished move enables the guard; anything
+    // else degrades to the pre-ContentGuard static display and never writes into
+    // localCache, which is the discardable cache this slice moved the ledger out of.
+    if (guardBox == null ||
+        !ContentGuardBoxMove.isReady(HiveKeyValueStore(guardBox))) {
+      _retireGuard();
+      return false;
+    }
     final account = contentGuardRequestScope;
     if (account == null) {
       _retireGuard();
@@ -215,17 +296,34 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     final suggestionsEnabled = Pref.contentGuardSuggestionsEnabled;
     final threshold = Pref.contentGuardSuggestionThreshold;
     final windowDays = Pref.contentGuardSuggestionWindowDays;
+    // The AI settings are read here, not inside the rebuild: the same values
+    // decide both whether the owner gets the AI rules and whether the assembly
+    // may be kept, and reading them twice could straddle the change.
+    final aiEnabled = aiGuardEnabled;
+    final aiOptIn = Pref.contentGuardAiEnabled;
+    final aiEndpoint = Pref.contentGuardAiEndpoint;
+    final aiModel = Pref.contentGuardAiModel;
     // Same account, live lease AND unchanged settings: keep the assembly and its
     // durable state. Comparing the settings is not optional — the threshold and
     // window decide whether a card may render at all, and the filter revision
     // decides whether a verdict still applies, so a user who changes any of them
     // must see the effect on the next refresh rather than on a restart.
+    //
+    // The four AI terms are here for the same reason and a sharper one: the AI
+    // rules are attached to the owner's rule set only while [aiGuardEnabled],
+    // so a flip of any gate has to rebuild. Keeping the old assembly would leave
+    // the presence of those two rules decided by whichever timing the last
+    // rebuild happened to fall on.
     if (current != null &&
         _boundAccount == account &&
         _guardFilterRevision == filterRevision &&
         _guardSuggestionsEnabled == suggestionsEnabled &&
         _guardThreshold == threshold &&
-        _guardWindowDays == windowDays) {
+        _guardWindowDays == windowDays &&
+        _guardAiEnabled == aiEnabled &&
+        _guardAiOptIn == aiOptIn &&
+        _guardAiEndpoint == aiEndpoint &&
+        _guardAiModel == aiModel) {
       return true;
     }
     final source = StaticReplySource(
@@ -238,10 +336,18 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     try {
       lease = await owner.rebuild(
         ContentGuardOwnerConfig(
-          store: HiveKeyValueStore.fromAccessor(() => GStorage.localCache),
+          store: HiveKeyValueStore.fromAccessor(() => GStorage.contentGuard!),
           account: account,
           source: source,
-          rules: source.createRules(),
+          rules: [
+            ...source.createRules(),
+            // Attached only while AI is enabled: with no transport the tags can
+            // never exist, so the off-path rule set stays byte-identical to
+            // before. Without these two rules the tags the back-fill passes in
+            // would be read by nothing and every verdict would recompute the
+            // static presentation and be dropped as an unchanged row.
+            if (aiEnabled) ...const AiVerdictSource().createRules(),
+          ],
           featureEnabled: Pref.contentGuardEnabled,
           suggestionsEnabled: Pref.contentGuardSuggestionsEnabled,
           suggestionPolicy: SuggestionPolicy(
@@ -268,6 +374,13 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     _guardSuggestionsEnabled = suggestionsEnabled;
     _guardThreshold = threshold;
     _guardWindowDays = windowDays;
+    _guardAiEnabled = aiEnabled;
+    _guardAiOptIn = aiOptIn;
+    _guardAiEndpoint = aiEndpoint;
+    _guardAiModel = aiModel;
+    // A rebuild here means another account or another list revision: the batch
+    // in flight judged rows of the previous one.
+    _cancelAiSubscription();
     _guardState = ReplyGuardListState<ReplyInfo>(
       bridge: ReplyGuardBridge(
         account: account,
@@ -284,6 +397,9 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
   }
 
   void _retireGuard() {
+    // Every early return of syncContentGuard lands here, so this is the one place
+    // that has to cancel: no AI result may outlive the list it was sent for.
+    _cancelAiSubscription();
     _guardWorker?.dispose();
     _guardWorker = null;
     _owner?.close();
@@ -294,8 +410,13 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     _guardState = null;
     _guardPolicyFacts = null;
     _guardFilterRevision = '';
+    _guardAiEnabled = false;
+    _guardAiOptIn = false;
+    _guardAiEndpoint = '';
+    _guardAiModel = '';
     _guardSnapshots.clear();
     _guardOrderKeys = <String, String>{};
+    _guardAiScheduledVersions.clear();
     guardSuggestions.clear();
   }
 
@@ -315,8 +436,12 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     // Order keys BEFORE commit: registration reads them to build the anchor scan's
     // sort key.
     _reindexOrder(rows);
-    guard.commit(rows);
+    final replaced = guard.commit(rows);
     _syncLeaseGeneration(boundLease);
+    // A replaced list is a new generation, and a batch scheduled for the previous
+    // one is about rows that no longer exist: cancel rather than let it ride until
+    // the next schedule notices.
+    if (replaced) _cancelAiSubscription();
     _refreshSuggestionCards();
     // Evaluate what is not yet decided. Detached on purpose: the listener runs
     // during a state notification and must not turn into a second fetch.
@@ -430,6 +555,260 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
       _refreshSuggestionCards();
       loadingState.refresh();
     }
+    // AI judging starts only here, after the static results have landed: a batch
+    // built from rows the static pass has not decided yet would judge a list
+    // state that does not exist, and its verdicts would be refused anyway.
+    unawaited(_scheduleAiVerdicts());
+  }
+
+  /// Starts one AI batch over the rows that are statically decided and unsent.
+  ///
+  /// Detached and never awaited by the caller: the point is that the list stays
+  /// usable while the model answers.
+  Future<void> _scheduleAiVerdicts() async {
+    // The single gate every AI path passes through. With no transport - the
+    // production state of this slice - this returns before building anything.
+    if (!aiGuardEnabled) return;
+    final transport = aiVerdictTransport;
+    final guard = _guardState;
+    final lease = contentGuardLease;
+    if (transport == null || guard == null || lease == null) return;
+    if (isClosed) return;
+    final rows = guard.rows;
+    if (rows == null) return;
+    final generation = guard.generation;
+    // A new schedule supersedes the previous batch: two batches racing over the
+    // same rows could apply out of order.
+    _cancelAiSubscription();
+
+    final versions = <String, String>{};
+    final threads = <AiPlanThread>[];
+    for (final row in rows) {
+      final input = guardInputOf(row);
+      versions[input.contentId] = input.contentVersion;
+      // Only a statically decided row has a verdict to refine.
+      if (!guard.isDecided(input.contentId, input.contentVersion)) continue;
+      // Deduplicated within ONE list revision: a row already sent in a batch of
+      // this generation is not sent again. The mark carries the generation
+      // because a replacement drops every stored presentation (beginList bumps
+      // the store, and bumpGeneration discards the rows it supersedes), so a
+      // judgement's lifetime is exactly one generation - once it moves, the row
+      // must be re-judged or it would keep a verdict whose presentation is gone.
+      final String mark = generation.toString() + '|' + input.contentVersion;
+      if (_guardAiScheduledVersions[input.contentId] == mark) {
+        continue;
+      }
+      final text = row.content.message;
+      // The batch payload does not collapse its text, so a blank body would
+      // reach the model as a real row. Dropped here, never by the planner.
+      if (text.trim().isEmpty) continue;
+      threads.add(
+        AiPlanThread(
+          rootKey: row.id.toString(),
+          rootText: text,
+          rootLike: row.hasLike() ? row.like.toInt() : null,
+          rootReplyCount: row.hasCount() ? row.count.toInt() : null,
+          children: <AiPlanChild>[
+            // Same blank-body rule as the root: a preview child with no text is
+            // a row the model would be asked to judge with nothing to read.
+            for (final reply in row.replies)
+              if (reply.content.message.trim().isNotEmpty)
+                AiPlanChild(
+                  key: reply.id.toString(),
+                  text: reply.content.message,
+                  parentText: null,
+                  like: reply.hasLike() ? reply.like.toInt() : null,
+                ),
+          ],
+        ),
+      );
+    }
+
+    // Batch size is the planner's decision, never a size helper: a helper that
+    // floors at 1 would turn an empty plan into a one-row batch and then trip the
+    // request's non-empty assertion.
+    final plan = AiBatchPlan.plan(threads);
+    if (plan.rows.isEmpty) return;
+    final token = Object();
+    _aiBatchToken = token;
+    for (final key in plan.keyOfRow.values) {
+      final version = versions[key];
+      // Stamped with the generation this batch belongs to: the read side of this
+      // map is the row loop at the top of _scheduleAiVerdicts.
+      if (version != null) {
+        _guardAiScheduledVersions[key] = generation.toString() + '|' + version;
+      }
+    }
+    final request = AiBatchRequest(rows: plan.rows);
+    final operator = AiReplyFilterOperator(
+      transport: transport,
+      modelId: aiModelId,
+    );
+    StreamSubscription<AiCallResult>? subscription;
+    subscription = operator
+        .streamVerdicts(
+          request,
+          expectedRowIds: plan.keyOfRow.keys.toSet(),
+          // Re-read on every emit: the list may have been recycled between the
+          // schedule and this chunk.
+          isActive: () =>
+              !isClosed &&
+              identical(contentGuardLease, lease) &&
+              guard.generation == generation &&
+              Pref.contentGuardEnabled,
+        )
+        .listen(
+          (item) {
+            // Serialized: a verdict is applied before the next one is read, so a
+            // late result for the same row cannot overwrite an earlier one.
+            _aiSerialChain = _aiSerialChain.then(
+              (_) => _applyAiVerdict(
+                item,
+                token: token,
+                lease: lease,
+                generation: generation,
+                account: _boundAccount,
+                keyOfRow: plan.keyOfRow,
+                versions: versions,
+              ),
+            );
+          },
+          onError: (Object _) => _dropAiSubscription(subscription),
+          onDone: () => _dropAiSubscription(subscription),
+        );
+    _aiSubscription = subscription;
+  }
+
+  /// Forgets the finished subscription, keeping the batch token.
+  ///
+  /// The token is NOT cleared here: a result already queued on the serial chain
+  /// still belongs to this batch and must be allowed to land.
+  void _dropAiSubscription(StreamSubscription<AiCallResult>? subscription) {
+    if (identical(_aiSubscription, subscription)) _aiSubscription = null;
+  }
+
+  /// Cancels the batch in flight. Every caller that invalidates the list uses
+  /// this; the token is cleared first so a queued callback drops out.
+  void _cancelAiSubscription() {
+    _aiBatchToken = null;
+    final subscription = _aiSubscription;
+    _aiSubscription = null;
+    // Nothing was in flight: the per-row marks still describe rows that were
+    // never judged, so they must survive - clearing unconditionally would make
+    // the dedupe in _scheduleAiVerdicts dead code, because every schedule calls
+    // this first.
+    if (subscription == null) return;
+    // A cancelled batch never judged its rows, so their marks go with it.
+    _guardAiScheduledVersions.clear();
+    unawaited(subscription.cancel());
+  }
+
+  /// Applies one AI result, or drops it.
+  ///
+  /// Nothing here throws: the consumer is a page, and a stream item is not a
+  /// place an exception may cross.
+  Future<void> _applyAiVerdict(
+    AiCallResult item, {
+    required Object token,
+    required ContentGuardLease lease,
+    required int generation,
+    required AccountScope? account,
+    required Map<String, String> keyOfRow,
+    required Map<String, String> versions,
+  }) async {
+    if (item case AiCallFailure(:final errorCode)) {
+      // Only the code is kept - never the transport's message - and nothing is
+      // rolled back: the failure is about the rows with no verdict, not about
+      // the ones already written.
+      guardAiLastFailureCode = errorCode;
+      return;
+    }
+    if (item is! AiCallVerdict) return;
+    final verdict = item.verdict;
+    // The batch index is emission order and addresses nothing: the local key map
+    // is the only correct way back to a content id.
+    final contentId = keyOfRow[verdict.rowId];
+    if (contentId == null) return;
+    final version = versions[contentId];
+    if (version == null) return;
+    // allow and any low-confidence verdict contribute no tag, so they carry no
+    // signal at all and are dropped before an evaluation is spent on them.
+    final newTags = AiVerdictSource.inputTagsFor(
+      verdict: verdict.verdict,
+      confidence: verdict.confidence,
+    );
+    if (newTags.isEmpty) return;
+    if (!_aiStillValid(
+      token: token,
+      lease: lease,
+      generation: generation,
+      account: account,
+    )) {
+      return;
+    }
+    final row = _aiTargetRow(contentId, version);
+    final owner = _owner;
+    final guard = _guardState;
+    if (row == null || owner == null || guard == null) return;
+    final content = guardContentOf(row, tags: newTags);
+    // recordLedger: false - an AI signal is display evidence and must never
+    // become accounting against the author.
+    final result = await owner.evaluate(content, recordLedger: false);
+    if (result == null) return;
+    // Re-checked AFTER the await: the account, the list or the row may have
+    // moved while the pass ran, and each of those makes this an answer about a
+    // list that no longer exists.
+    if (!_aiStillValid(
+      token: token,
+      lease: lease,
+      generation: generation,
+      account: account,
+    )) {
+      return;
+    }
+    if (_aiTargetRow(contentId, version) == null) return;
+    final liveLease = contentGuardLease;
+    if (liveLease == null || !liveLease.accepts(result)) return;
+    final report = guard.apply(<ReplyDecision>[
+      ReplyDecision.fromPipelineResult(result, contentVersion: version),
+    ]);
+    if (report.applied == 0) return;
+    // A revision pulse, never a list refresh: a refresh would re-enter the
+    // commit listener and feed this back-fill into the static pass.
+    guardAiRevision.value++;
+  }
+
+  /// The registered row an AI verdict may target, or null.
+  ///
+  /// Null covers every reason the row is no longer writable: it left the list,
+  /// or its payload revision moved since the batch was scheduled.
+  ReplyInfo? _aiTargetRow(String contentId, String scheduledVersion) {
+    final guard = _guardState;
+    final rows = guard?.rows;
+    if (guard == null || rows == null) return null;
+    final index = rows.indexWhere((row) => row.id.toString() == contentId);
+    if (index < 0) return null;
+    final row = rows[index];
+    if (guardInputOf(row).contentVersion != scheduledVersion) return null;
+    return row;
+  }
+
+  /// Whether the identities captured at schedule time still hold.
+  bool _aiStillValid({
+    required Object token,
+    required ContentGuardLease lease,
+    required int generation,
+    required AccountScope? account,
+  }) {
+    if (isClosed) return false;
+    if (!identical(_aiBatchToken, token)) return false;
+    if (!Pref.contentGuardEnabled) return false;
+    if (!identical(contentGuardLease, lease)) return false;
+    final guard = _guardState;
+    if (guard == null || guard.generation != generation) return false;
+    final boundAccount = _boundAccount;
+    if (boundAccount == null || boundAccount != account) return false;
+    return true;
   }
 
   /// Records a static snapshot for [row] from the authoritative legacy verdict.
@@ -445,12 +824,12 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     // edited, whose like count crossed an exemption threshold, or whose filter
     // settings changed is a NEW version, and keeping the previous snapshot would
     // let a stale static verdict outlive the facts it judged.
-    _guardSnapshots[input.contentId] = StaticReplySnapshot.fromLegacyReason(
+    _guardSnapshots[input.contentId] = StaticReplySnapshot.fromHits(
       commentId: input.contentId,
       authorUid: input.authorUid,
       contentVersion: input.contentVersion,
       requestScopeId: _boundAccount?.id ?? '',
-      legacyReason: ReplyGrpc.checkBlockReason(row),
+      hits: ReplyGrpc.collectBlockReasonHits(row),
     );
   }
 
@@ -612,7 +991,12 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
   }
 
   /// [GuardContent] a row is evaluated as.
-  GuardContent guardContentOf(ReplyInfo row) {
+  ///
+  /// [tags] are the extra rule inputs this evaluation should see. The default is
+  /// empty, which is what every pre-existing caller passes and therefore keeps
+  /// the static pass byte-identical; the AI path passes the tags its verdict
+  /// maps to, which is the only way that signal reaches the rule set.
+  GuardContent guardContentOf(ReplyInfo row, {List<String> tags = const []}) {
     final account = _boundAccount;
     if (account == null) {
       throw StateError('ContentGuard content built without a bound account');
@@ -628,7 +1012,7 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
       parentId: null,
       text: content.message,
       title: null,
-      tags: const <String>[],
+      tags: tags,
       media: <MediaRef>[
         for (final picture in content.pictures)
           if ((picture.imgSrc ?? '').isNotEmpty)

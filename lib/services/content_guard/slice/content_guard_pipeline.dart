@@ -315,6 +315,15 @@ final class ContentGuardPipeline {
   /// [manualOverride], [authorWhitelisted] and [authorFollowed] are caller
   /// facts: the composer reads them and the pipeline never infers them.
   ///
+  /// [recordLedger] is the "display-only re-evaluation" switch: false runs the
+  /// whole pass but performs no accounting, so [PipelineResult.violation] and
+  /// [PipelineResult.authorSuggestion] stay null. AI evidence must never enter
+  /// the ledger, the suggestion machine or the blacklist — an accusation has to
+  /// come from a static deterministic rule or from the user's own report — so a
+  /// caller that re-judges a row because a probabilistic signal arrived passes
+  /// false here. Attribution is unaffected: the decision still answers whether
+  /// a violation *could* be attributed.
+  ///
   /// Throws [ArgumentError] when [GuardContent.account] is not [account]: the
   /// ledger key is (account, comment id), so recording another scope's content
   /// here would put an entry in the wrong account.
@@ -323,6 +332,7 @@ final class ContentGuardPipeline {
     ManualOverride manualOverride = ManualOverride.none,
     bool authorWhitelisted = false,
     bool authorFollowed = false,
+    bool recordLedger = true,
   }) async {
     if (content.account != account) {
       throw ArgumentError.value(
@@ -363,7 +373,13 @@ final class ContentGuardPipeline {
     // merge into a comment's entry and accuse that comment's author for another
     // content type's content. Non-comment content keeps its decision, trace and
     // presentation; it only stays out of the comment ledger.
-    if (liveAtRecord &&
+    //
+    // [recordLedger] false skips this block *and* the stale checks inside it,
+    // because there is no side effect left for them to guard: the trace, the
+    // decision, the presentation and PipelineResult.isStale are computed
+    // identically either way.
+    if (recordLedger &&
+        liveAtRecord &&
         decision.attributeViolation &&
         content.contentType == ContentType.comment) {
       final ledgerResult = await _ledger.record(

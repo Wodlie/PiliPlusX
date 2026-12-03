@@ -1,3 +1,4 @@
+import 'package:PiliPlus/services/content_guard/model/block_reason_hit.dart';
 import 'package:PiliPlus/services/content_guard/model/content_types.dart';
 import 'package:PiliPlus/services/content_guard/model/filter_evidence.dart';
 import 'package:PiliPlus/services/content_guard/model/filter_result.dart';
@@ -33,48 +34,39 @@ final class StaticReplySnapshot {
     required this.contentVersion,
     required this.requestScopeId,
     required this.verdict,
-    this.reason,
-  }) {
+    required Set<StaticReplyReason> reasons,
+  }) : reasons = Set<StaticReplyReason>.unmodifiable(reasons) {
     if ((int.tryParse(commentId) ?? 0) <= 0 ||
         (authorUid != null && (int.tryParse(authorUid!) ?? 0) <= 0) ||
         contentVersion.trim().isEmpty ||
         requestScopeId.trim().isEmpty ||
-        (verdict == StaticReplyVerdict.blocked) != (reason != null)) {
+        (verdict == StaticReplyVerdict.blocked) != this.reasons.isNotEmpty) {
       throw ArgumentError('Invalid static reply snapshot facts');
     }
   }
 
-  /// Call ONLY after ReplyGrpc.checkBlockReason has completed successfully.
-  /// A null legacy result is clean; missing snapshots remain unknown instead.
-  /// Only the fixed reason prefix is mapped; dynamic details are discarded.
-  factory StaticReplySnapshot.fromLegacyReason({
+  /// Call ONLY after ReplyGrpc.collectBlockReasonHits has allocated its hits.
+  /// No hit is clean; every hit maps to its fixed category, and dynamic details
+  /// stay on the caller's side because only the category is retained here.
+  factory StaticReplySnapshot.fromHits({
     required String commentId,
     required String? authorUid,
     required String contentVersion,
     required String requestScopeId,
-    required String? legacyReason,
+    required Iterable<BlockReasonHit> hits,
   }) {
-    StaticReplyReason? reason;
-    if (legacyReason != null) {
-      for (final candidate in StaticReplyReason.values) {
-        if (legacyReason == candidate.safeLabel ||
-            legacyReason.startsWith('${candidate.safeLabel}：')) {
-          reason = candidate;
-          break;
-        }
-      }
-    }
+    final Set<StaticReplyReason> reasons = <StaticReplyReason>{
+      for (final hit in hits) _reasonOf(hit.kind),
+    };
     return StaticReplySnapshot(
       commentId: commentId,
       authorUid: authorUid,
       contentVersion: contentVersion,
       requestScopeId: requestScopeId,
-      verdict: legacyReason == null
+      verdict: reasons.isEmpty
           ? StaticReplyVerdict.clear
-          : reason == null
-          ? StaticReplyVerdict.unknown
           : StaticReplyVerdict.blocked,
-      reason: reason,
+      reasons: reasons,
     );
   }
 
@@ -83,10 +75,20 @@ final class StaticReplySnapshot {
   final String contentVersion;
   final String requestScopeId;
   final StaticReplyVerdict verdict;
-  final StaticReplyReason? reason;
-  String? get reasonCode => reason?.reasonCode;
-  String? get safeReasonLabel => reason?.safeLabel;
+  final Set<StaticReplyReason> reasons;
 }
+
+/// The one category each static rule is reported under. The three @ sub-rules
+/// stay distinguishable upstream as kinds but share the mention-quality verdict.
+StaticReplyReason _reasonOf(BlockReasonKind kind) => switch (kind) {
+  BlockReasonKind.keyword => StaticReplyReason.keyword,
+  BlockReasonKind.goods => StaticReplyReason.goods,
+  BlockReasonKind.level => StaticReplyReason.level,
+  BlockReasonKind.mentionPureAt => StaticReplyReason.mentionQuality,
+  BlockReasonKind.mentionTooManyAt => StaticReplyReason.mentionQuality,
+  BlockReasonKind.mentionBodyTooShort => StaticReplyReason.mentionQuality,
+  BlockReasonKind.blacklist => StaticReplyReason.blacklist,
+};
 
 typedef StaticReplySnapshotLookup = StaticReplySnapshot? Function(
   GuardContent content,
@@ -244,7 +246,7 @@ final class _StaticReplyOperator implements FilterOperator {
           'static_reply.clear',
         ),
         StaticReplyVerdict.blocked =>
-          snapshot.reason == reason
+          snapshot.reasons.contains(reason)
               ? _result(FilterStatus.matched, reason.reasonCode)
               : _result(FilterStatus.notMatched, 'static_reply.other_reason'),
         StaticReplyVerdict.unknown => _result(

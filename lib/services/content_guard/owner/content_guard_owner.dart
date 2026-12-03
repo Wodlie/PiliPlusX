@@ -121,7 +121,12 @@ final class ContentGuardOwner {
     invalidate();
     final epoch = _epoch;
     _suggestionsEnabled = config.suggestionsEnabled;
-    if (!config.featureEnabled || config.account.isGuest) return null;
+    // Eligibility is the caller's decision, not this object's: the reply mixin
+    // already resolves the scope of the account the request will actually run
+    // under and refuses `NoAccount`, so an anonymous session that got this far
+    // has a usable scope and must get a lease. Filtering here as well removed
+    // that path entirely, which is what made guest filtering a no-op.
+    if (!config.featureEnabled) return null;
     final request = _request = _RequestLease();
     final service = await ContentGuardService.create(
       store: config.store,
@@ -191,14 +196,25 @@ final class ContentGuardOwner {
   }
 
   /// Null means inactive or obsolete, not a clean policy verdict.
-  Future<PipelineResult?> evaluate(GuardContent content) async {
+  ///
+  /// [recordLedger] is passed straight through to the service: false performs a
+  /// display-only re-evaluation that writes no accounting. It changes nothing
+  /// about the lease, the epoch or the generation — an unrecorded run is still
+  /// accepted or refused by the same rules as a recorded one.
+  Future<PipelineResult?> evaluate(
+    GuardContent content, {
+    bool recordLedger = true,
+  }) async {
     final lease = current;
     if (lease == null) return null;
     if (content.surface != ContentSurface.rootComments ||
         content.contentType != ContentType.comment) {
       throw ArgumentError('This owner supports root comments only');
     }
-    final result = await lease.service.evaluate(content);
+    final result = await lease.service.evaluate(
+      content,
+      recordLedger: recordLedger,
+    );
     return lease.accepts(result) ? result : null;
   }
 }

@@ -55,6 +55,7 @@ import 'package:PiliPlus/services/content_guard/model/guard_content.dart';
 import 'package:PiliPlus/services/content_guard/model/media_ref.dart';
 import 'package:PiliPlus/services/content_guard/policy/policy_engine.dart';
 import 'package:PiliPlus/services/content_guard/policy/rule_ast.dart';
+import 'package:PiliPlus/services/content_guard/source/ai_verdict_source.dart';
 
 /// Everything a caller needs to render one decision, and to explain it.
 ///
@@ -201,7 +202,15 @@ final class DefaultDecisionComposer implements DecisionComposer {
     required bool authorWhitelisted,
     required bool authorFollowed,
   }) {
-    final tags = Set<String>.unmodifiable(trace.tags);
+    // The AI deemphasize marker is a display hint about a body that is still
+    // shown normally, so it is stripped here and offered back only to the final
+    // "nothing applied a disposition" return. A manual allow, an exemption, an
+    // unresolved verdict and every hiding rung get the trace's tags without it:
+    // a row the user just restored, or one whose verdict could not be settled,
+    // must not render as if a model had endorsed it.
+    final tags = Set<String>.unmodifiable(
+      trace.tags.where((tag) => tag != AiVerdictSource.deemphasizedTag),
+    );
     final hits = _hitsOf(trace);
 
     // Rung 1 - a manual action beats every rule, exemption and verdict.
@@ -291,11 +300,19 @@ final class DefaultDecisionComposer implements DecisionComposer {
       );
     }
 
-    // Nothing applied a disposition: the content is allowed.
+    // Nothing applied a disposition: the content is allowed. This is the one
+    // rung that keeps the deemphasize marker (stripped above), because it is the
+    // one rung whose body is drawn normally and is therefore safe to draw more
+    // quietly.
+    final quiet = trace.tags.contains(AiVerdictSource.deemphasizedTag)
+        ? const <String>{AiVerdictSource.deemphasizedTag}
+        : const <String>{};
     return DecisionComposerOutput(
       disposition: ContentDisposition.allow,
       presentationState: PresenterState.allowed,
-      tags: tags,
+      tags: quiet.isEmpty
+          ? tags
+          : Set<String>.unmodifiable(<String>{...tags, ...quiet}),
       maskedMediaIds: const <String>{},
       hits: hits,
       attributeViolation: false,

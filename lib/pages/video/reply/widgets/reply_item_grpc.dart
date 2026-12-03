@@ -34,6 +34,7 @@ import 'package:PiliPlus/pages/dynamics/widgets/vote.dart';
 import 'package:PiliPlus/pages/member/widget/medal_widget.dart';
 import 'package:PiliPlus/pages/save_panel/view.dart';
 import 'package:PiliPlus/services/content_guard/presenter/presenter.dart';
+import 'package:PiliPlus/services/content_guard/source/static_reply_source.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/zan_grpc.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -69,48 +70,120 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:protobuf/protobuf.dart';
 
+/// The one placeholder layout every banner shell draws.
+///
+/// The action is a long press, never a tap: the placeholder replaces the
+/// comment body, so an accidental tap while scrolling must not open a withheld
+/// row — revealing stays a deliberate act. The trailing hint names the gesture
+/// rather than the action, so the surface is discoverable without a button
+/// competing with the reason text for the single available line.
+class _GuardNoticeRow extends StatelessWidget {
+  const _GuardNoticeRow({
+    required this.icon,
+    required this.text,
+    this.actionHint = '长按查看',
+    this.onLongPress,
+  });
+
+  final IconData icon;
+
+  /// The whole message, already assembled: one line, ellipsised when long.
+  final String text;
+
+  final String actionHint;
+
+  /// Opens this row's own action sheet. Null when nothing can be revealed; the
+  /// hint goes with it, because naming a gesture that does nothing is a dead
+  /// button.
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = theme.disabledColor;
+    final reveal = onLongPress;
+    final row = Row(
+      children: [
+        Icon(icon, size: 16, color: color),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 13, color: color),
+          ),
+        ),
+        if (reveal != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: Text(
+              actionHint,
+              style: TextStyle(
+                fontSize: 13,
+                color: theme.colorScheme.primary.withValues(alpha: 0.6),
+              ),
+            ),
+          ),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+      // Opaque over the whole padded strip: the row is wider than its glyphs,
+      // and a long press on the empty tail is the same gesture.
+      child: reveal == null
+          ? row
+          : GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onLongPress: reveal,
+              child: row,
+            ),
+    );
+  }
+}
+
+/// A one-line human reason for [presentation], or null when there is none.
+///
+/// Only the first `static_reply.<code>` entry is translated, through
+/// [StaticReplyReason.safeLabel] — the label stays with the code that produces
+/// it and is never duplicated here. 没有可翻译的固定类别时不显示原因。
+String? _guardReasonText(ReplyPresentation presentation) {
+  for (final code in presentation.reasonCodes) {
+    final separator = code.indexOf('.');
+    if (separator <= 0) continue;
+    if (code.substring(0, separator) != 'static_reply') continue;
+    final value = code.substring(separator + 1);
+    for (final reason in StaticReplyReason.values) {
+      if (reason.code == value) return reason.safeLabel;
+    }
+  }
+  return null;
+}
+
+/// The client-side block banner; a shell over [_GuardNoticeRow].
+///
+/// It keeps its own reason source — the block reason latched by [ReplyGrpc] —
+/// so the two banner spellings converge on one layout without converging on
+/// one verdict.
 class BlockedReplyBanner extends StatelessWidget {
   const BlockedReplyBanner({
     super.key,
-    required this.onExpand,
+    required this.onReveal,
     required this.replyItem,
   });
 
-  final VoidCallback onExpand;
+  /// Opens this row's action sheet, which carries the explicit reveal entry.
+  final VoidCallback onReveal;
+
   final ReplyInfo replyItem;
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final Color disabledColor = theme.disabledColor;
-    final Color primaryWithOpacity = theme.colorScheme.primary.withOpacity(0.6);
     final briefReason = ReplyGrpc.getBriefBlockReason(replyItem);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-      child: Row(
-        children: [
-          Icon(Icons.block_outlined, size: 16, color: disabledColor),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              '此评论已被屏蔽（$briefReason）。',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 13, color: disabledColor),
-            ),
-          ),
-          GestureDetector(
-            onTap: onExpand,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 4),
-              child: Text(
-                '查看评论',
-                style: TextStyle(fontSize: 13, color: primaryWithOpacity),
-              ),
-            ),
-          ),
-        ],
-      ),
+    return _GuardNoticeRow(
+      icon: Icons.block_outlined,
+      text: '此评论已被屏蔽（$briefReason）。',
+      onLongPress: onReveal,
     );
   }
 }
@@ -125,57 +198,26 @@ class ContentGuardReplyBanner extends StatelessWidget {
   const ContentGuardReplyBanner({
     super.key,
     required this.presentation,
-    this.onExpand,
+    this.onReveal,
   });
 
   final ReplyPresentation presentation;
 
-  /// Expands the row into its body. Null when the restriction is not liftable,
-  /// in which case no action is offered rather than a dead one.
-  final VoidCallback? onExpand;
+  /// Opens the row's action sheet, whose explicit entry expands the body. Null
+  /// when the restriction is not liftable, in which case no action — and no hint
+  /// of one — is offered.
+  final VoidCallback? onReveal;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final color = theme.disabledColor;
-    final canExpand = onExpand != null && presentation.canExpand;
     final label = presentation.isHidden ? '此评论已被屏蔽' : '此评论已被折叠';
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-      child: Row(
-        children: [
-          Icon(
-            presentation.isHidden
-                ? Icons.visibility_off_outlined
-                : Icons.unfold_less,
-            size: 16,
-            color: color,
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 13, color: color),
-            ),
-          ),
-          if (canExpand)
-            GestureDetector(
-              onTap: onExpand,
-              child: Padding(
-                padding: const EdgeInsets.only(left: 4),
-                child: Text(
-                  '查看评论',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: theme.colorScheme.primary.withValues(alpha: 0.6),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
+    final reason = _guardReasonText(presentation);
+    return _GuardNoticeRow(
+      icon: presentation.isHidden
+          ? Icons.visibility_off_outlined
+          : Icons.unfold_less,
+      text: reason == null ? label : '$label（$reason）',
+      onLongPress: presentation.canExpand ? onReveal : null,
     );
   }
 }
@@ -658,45 +700,17 @@ class _ReplyItemGrpcState extends State<ReplyItemGrpc> {
     final colorScheme = ColorScheme.of(context);
     final guard = _guard;
 
-    // ContentGuard 占位：先于客户端屏蔽横幅判断，二者语义互不覆盖。
-    // 折叠/隐藏的评论保留槽位（绝不从列表移除），否则下方每一行都会位移，
-    // 分页、滚动位置与推荐锚点都会错位。
-    if (guard != null && guard.isPending) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (widget.isOfficialFolded) _buildOfficialFoldMark(context),
-          const ContentGuardPendingNotice(),
-        ],
-      );
-    }
-
-    if (guard != null && guard.showsPlaceholderBanner && !_guardExpanded) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (widget.isOfficialFolded) _buildOfficialFoldMark(context),
-          ContentGuardReplyBanner(
-            presentation: guard,
-            onExpand: guard.canExpand
-                ? () => setState(() => _guardExpanded = true)
-                : null,
-          ),
-        ],
-      );
-    }
-
-    // 折叠横幅：独立返回值，不需要 InkWell 包装
-    if (!widget.forceShowOriginalContent &&
+    // 两个横幅分支都不渲染正文，长按菜单必须先于它们定义：横幅的展开入口就在
+    // 这个菜单里，而菜单按当前走的是哪一面来决定展开哪一个标记。两个判据就是
+    // 下面两个提前 return 的条件，所以"展开哪一面"和"正在显示哪一面"永远同源；
+    // 也都为假时没有可临时查看的内容，菜单里就不放这一条。
+    final showsGuardBanner =
+        guard != null && guard.showsPlaceholderBanner && !_guardExpanded;
+    final showsBlockedBanner =
+        !widget.forceShowOriginalContent &&
         ReplyGrpc.isClientBlocked(widget.replyItem) &&
         Pref.showBlockedReplyBanner &&
-        !_expanded) {
-      return BlockedReplyBanner(
-        onExpand: () => setState(() => _expanded = true),
-        replyItem: widget.replyItem,
-      );
-    }
-
+        !_expanded;
     void showMore() => showModalBottomSheet(
       context: context,
       useSafeArea: true,
@@ -710,9 +724,53 @@ class _ReplyItemGrpcState extends State<ReplyItemGrpc> {
           item: widget.replyItem,
           onDelete: () => widget.onDelete?.call(widget.replyItem, null),
           isSubReply: false,
+          onRevealOriginal: showsGuardBanner || showsBlockedBanner
+              ? () => setState(() {
+                  if (showsGuardBanner) {
+                    _guardExpanded = true;
+                  } else {
+                    _expanded = true;
+                  }
+                })
+              : null,
         );
       },
     );
+
+    // ContentGuard 占位：先于客户端屏蔽横幅判断，二者语义互不覆盖。
+    // 折叠/隐藏的评论保留槽位（绝不从列表移除），否则下方每一行都会位移，
+    // 分页、滚动位置与推荐锚点都会错位。
+    if (guard != null && guard.isPending) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.isOfficialFolded) _buildOfficialFoldMark(context),
+          const ContentGuardPendingNotice(),
+        ],
+      );
+    }
+
+    // 后半句只为把 guard 收窄成非空：判据本身已经在 showsGuardBanner 里。
+    if (showsGuardBanner && guard != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.isOfficialFolded) _buildOfficialFoldMark(context),
+          ContentGuardReplyBanner(
+            presentation: guard,
+            onReveal: guard.canExpand ? showMore : null,
+          ),
+        ],
+      );
+    }
+
+    // 折叠横幅：独立返回值，不需要 InkWell 包装
+    if (showsBlockedBanner) {
+      return BlockedReplyBanner(
+        onReveal: showMore,
+        replyItem: widget.replyItem,
+      );
+    }
 
     Widget child = Padding(
       padding: const .fromLTRB(12, 14, 8, 5),
@@ -1098,7 +1156,16 @@ class _ReplyItemGrpcState extends State<ReplyItemGrpc> {
               ],
               TextMore.rich(
                 primary: colorScheme.primary,
-                style: const TextStyle(height: 1.75, fontSize: 14),
+                // 降权只改正文文字的不透明度，行高、字号、内边距与手势一律不动：
+                // 行仍在原位，仍可长按打开 morePanel，仍可点开楼中楼。
+                // 不新增 PresenterState，因为"照常展示但画淡一点"仍是一行 allowed。
+                style: TextStyle(
+                  height: 1.75,
+                  fontSize: 14,
+                  color: _guard?.isAiDeemphasized ?? false
+                      ? colorScheme.onSurface.withValues(alpha: 0.6)
+                      : null,
+                ),
                 maxLines: widget.replyLevel == 1
                     ? ReplyItemGrpc.replyLengthLimit
                     : null,
@@ -1888,6 +1955,7 @@ class _ReplyItemGrpcState extends State<ReplyItemGrpc> {
     required ReplyInfo item,
     required VoidCallback onDelete,
     required bool isSubReply,
+    VoidCallback? onRevealOriginal,
   }) {
     late String message = item.content.message;
     final ownerMid = Int64(Accounts.reply.mid);
@@ -1940,6 +2008,16 @@ class _ReplyItemGrpcState extends State<ReplyItemGrpc> {
               ),
             ),
           ),
+          if (onRevealOriginal != null)
+            ListTile(
+              onTap: () {
+                Get.back();
+                onRevealOriginal?.call();
+              },
+              minLeadingWidth: 0,
+              leading: const Icon(Icons.visibility_outlined, size: 19),
+              title: Text('临时查看原文', style: style),
+            ),
           if (kDebugMode && GStorage.reply != null) ...[
             ListTile(
               onTap: () {

@@ -783,6 +783,7 @@ final class ReplyGuardBridge {
                 generation: pending.generation,
                 suggestionId: suggestionId,
                 showSuggestionCard: true,
+                isAiDeemphasized: pending.isAiDeemphasized,
               );
         continue;
       }

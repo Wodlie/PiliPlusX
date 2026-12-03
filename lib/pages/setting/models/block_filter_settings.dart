@@ -1,9 +1,12 @@
+import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/custom_icon.dart';
 import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/dynamics/result.dart' show DynamicsDataModel;
 import 'package:PiliPlus/pages/setting/models/model.dart';
 import 'package:PiliPlus/pages/setting/widgets/select_dialog.dart';
+import 'package:PiliPlus/services/content_guard/storage/ai_credentials.dart';
+import 'package:PiliPlus/services/content_guard/storage/key_value_store.dart';
 import 'package:PiliPlus/utils/recommend_filter.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
@@ -57,6 +60,156 @@ Future<void> _showContentGuardIntDialog(
   setState();
 }
 
+/// 端点 / 模型 / 密钥三项一起录入，因为它们只有一起配齐才会生效。
+///
+/// 已保存的密钥永不回显：只显示「已配置（留空则不修改）」。把存量密钥填回
+/// 输入框，等于每次打开设置都把明文摆在屏幕上（可截屏、可被输入法记住），
+/// 而这里唯一需要判断的只是「有没有值」。
+Future<void> _showContentGuardAiCredentialsDialog(
+  BuildContext context,
+  VoidCallback setState,
+) async {
+  final box = GStorage.contentGuard;
+  // 入口在 box 为 null 时已不可点，这里再挡一次：这是全文件唯一会写密钥的地方，
+  // 绝不能因为换了调用方就回退到 setting 或 localCache —— 那两个 box 会被导出
+  // 和 WebDAV 备份带走密钥。
+  if (box == null) {
+    SmartDialog.showToast('独立存储不可用，暂时无法保存 AI 服务密钥');
+    return;
+  }
+  final store = HiveKeyValueStore(box);
+  String endpoint = Pref.contentGuardAiEndpoint;
+  String model = Pref.contentGuardAiModel;
+  String apiKey = '';
+  bool hasKey = AiCredentials.isConfigured(store);
+
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDialogState) {
+        final theme = Theme.of(ctx);
+        return AlertDialog(
+          constraints: Style.dialogFixedConstraints,
+          // 与设置行标题不同，避免「同一串同时指入口和对话框」的歧义。
+          title: const Text('配置 AI 判定服务'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '需要你自己的 OpenAI 兼容服务。端点或模型留空即视为未配置，AI 判定不会启用。',
+                  style: theme.textTheme.labelMedium!.copyWith(
+                    color: theme.colorScheme.outline,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('contentGuardAiEndpointField'),
+                  initialValue: endpoint,
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  onChanged: (value) => endpoint = value,
+                  decoration: const InputDecoration(
+                    labelText: '端点 URL',
+                    hintText: 'https://example.com/v1/chat/completions',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('contentGuardAiModelField'),
+                  initialValue: model,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  onChanged: (value) => model = value,
+                  decoration: const InputDecoration(
+                    labelText: '模型名',
+                    hintText: '如 gpt-4o-mini',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('contentGuardAiKeyField'),
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  onChanged: (value) => apiKey = value,
+                  decoration: InputDecoration(
+                    labelText: 'API 密钥',
+                    hintText: hasKey ? '已配置（留空则不修改）' : '留空表示不发送密钥',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                if (hasKey)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      key: const Key('contentGuardAiClearKeyButton'),
+                      onPressed: () async {
+                        await AiCredentials.clear(store);
+                        if (ctx.mounted) setDialogState(() => hasKey = false);
+                      },
+                      child: const Text('清除已保存的密钥'),
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '当前未保存密钥',
+                      style: theme.textTheme.labelMedium!.copyWith(
+                        color: theme.colorScheme.outline,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(
+                '取消',
+                style: TextStyle(color: theme.colorScheme.outline),
+              ),
+            ),
+            TextButton(
+              key: const Key('contentGuardAiSaveButton'),
+              onPressed: () async {
+                // 三项都 trim：纯空白与留空必须落到同一个「未配置」上。
+                await GStorage.setting.put(
+                  SettingBoxKey.contentGuardAiEndpoint,
+                  endpoint.trim(),
+                );
+                await GStorage.setting.put(
+                  SettingBoxKey.contentGuardAiModel,
+                  model.trim(),
+                );
+                // 空输入框 = 「不修改」，不是「清除」：清除只有那个按钮能做。
+                final typedKey = apiKey.trim();
+                if (typedKey.isNotEmpty) {
+                  await AiCredentials.write(store, typedKey);
+                }
+                if (ctx.mounted) Navigator.pop(ctx, true);
+              },
+              child: const Text('保存'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  // 只认「保存」这一条返回路径，取消（null）什么都不做。
+  if (saved ?? false) {
+    setState();
+    // 装配复用发生在下一次 syncContentGuard，所以现在说「立即生效」就是假的。
+    SmartDialog.showToast('已保存，下次刷新评论区生效');
+  }
+}
+
 List<SettingsModel> get blockFilterSettings => [
   // 评论过滤组
   SwitchModel(
@@ -101,6 +254,33 @@ List<SettingsModel> get blockFilterSettings => [
       values: const [1, 7, 14, 30, 60, 90, 180, 365],
       unit: ' 天',
     ),
+  ),
+  SwitchModel(
+    title: 'AI 判定（远程模型）',
+    subtitle: '默认关闭。开启后，评论正文会被发送到你自己填写的第三方 AI 服务做判定；端点或模型未填写时不会启用；更改后刷新评论生效',
+    leading: const Icon(Icons.memory_outlined),
+    setKey: SettingBoxKey.contentGuardAiEnabled,
+    defaultVal: false,
+  ),
+  NormalModel(
+    title: 'AI 判定服务配置',
+    leading: const Icon(Icons.key_outlined),
+    getSubtitle: () {
+      final box = GStorage.contentGuard;
+      if (box == null) return '独立存储不可用，无法保存 API 密钥，暂不可用';
+      final endpoint = Pref.contentGuardAiEndpoint;
+      final model = Pref.contentGuardAiModel;
+      final hasKey = AiCredentials.isConfigured(HiveKeyValueStore(box));
+      if (endpoint.isEmpty || model.isEmpty) {
+        return '未填写端点或模型，AI 判定不会启用；点击填写';
+      }
+      return '端点与模型已填写，密钥${hasKey ? '已配置' : '未配置'}；点击修改';
+    },
+    // 专用 box 打不开就没有可写密钥的存储，入口直接不可点：这不是提示，
+    // 是不提供任何回退写入路径。
+    onTap: GStorage.contentGuard == null
+        ? null
+        : _showContentGuardAiCredentialsDialog,
   ),
   getBanWordModel(
     title: '评论关键词过滤',

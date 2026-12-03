@@ -14,6 +14,7 @@ import 'package:PiliPlus/router/app_pages.dart';
 import 'package:PiliPlus/services/account_service.dart';
 import 'package:PiliPlus/services/content_guard/model/account_scope.dart';
 import 'package:PiliPlus/services/content_guard/model/account_scope_adapter.dart';
+import 'package:PiliPlus/services/content_guard/storage/content_guard_box_move.dart';
 import 'package:PiliPlus/services/content_guard/storage/content_guard_startup.dart';
 import 'package:PiliPlus/services/content_guard/storage/key_value_store.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
@@ -150,8 +151,27 @@ void main() async {
   // hydrated, and nothing has evaluated yet because runApp has not run.
   // Non-fatal; if hydration ever moves behind an await this is skipped and a
   // later ContentGuardService.create still performs it.
+  //
+  // The one-shot box move runs FIRST, and is awaited: the durable-scope pass
+  // below must see the dedicated box, never the shared cache, or it would order
+  // a namespace the user is about to be moved off. Either way the result is the
+  // store every ContentGuard write uses from here on; null means "dedicated box
+  // unavailable or the move is unsafe", and the guard degrades rather than
+  // writing back into localCache.
+  KeyValueStore? contentGuardStore;
+  try {
+    final contentGuardBox = GStorage.contentGuard;
+    contentGuardStore = await ContentGuardBoxMove.ensureMoved(
+      source: HiveKeyValueStore(GStorage.localCache),
+      target: contentGuardBox == null
+          ? null
+          : HiveKeyValueStore(contentGuardBox),
+    );
+  } catch (e) {
+    if (kDebugMode) debugPrint('contentGuard box move error: $e');
+  }
   await ContentGuardStartup.runAtStartup(
-    store: HiveKeyValueStore(GStorage.localCache),
+    store: contentGuardStore,
     account: _contentGuardScopeOf(Accounts.main),
   );
   RequestUtils.syncHistoryStatus();

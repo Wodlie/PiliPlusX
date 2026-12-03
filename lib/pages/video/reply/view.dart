@@ -248,46 +248,55 @@ class _VideoReplyPanelState extends State<VideoReplyPanel>
               // another reply. A mismatch degrades to pending for this row instead
               // of borrowing a neighbour's verdict, and the count above is never
               // derived from the projection, so hidden rows keep their slots.
-              final child = ReplyItemGrpc(
-                replyItem: replyItem,
-                replyLevel: widget.replyLevel,
-                contentGuardPresentation: guardPresentationFor(
-                  // The controller owns the projection; the widget parameter
-                  // stays as an explicit override for a caller that supplies its
-                  // own list. All of them are null when ContentGuard is not
-                  // active, and then every row renders exactly as before.
-                  projection:
-                      widget.contentGuardProjection ??
-                      controller.contentGuardProjection,
-                  // The SAME facts object the controller registered the row
-                  // with; a separate read could straddle a settings change and
-                  // leave the row pending forever.
-                  policyFacts: controller.guardPolicyFacts,
-                  index: index,
-                  reply: replyItem,
-                ),
-                replyReply: controller.replyReply,
-                onReply: controller.onReply,
-                onDelete: (item, subIndex) =>
-                    controller.onRemove(index, item, subIndex),
-                upMid: controller.upMid,
-                getTag: () => heroTag,
-                onCheckReply: controller.onCheckReply,
-                onToggleTop: (item) => controller.onToggleTop(
-                  item,
-                  index,
-                  controller.videoCtr.aid,
-                  controller.effectiveVideoType.replyType,
-                ),
-                translatedText: translated != null && translated.isNotEmpty
-                    ? translated
-                    : null,
-                isTranslating: translated != null && translated.isEmpty,
-                isOfficialFolded: controller.foldedIds.contains(
-                  rpid.toInt(),
-                ),
-                onTranslate: () => controller.translateReply(replyItem),
-              );
+              // AI 回填脉冲只重建这一行。回填改的是行的 contentGuardPresentation
+              // （由列表投影派生），所以订阅放在 ReplyItemGrpc 的构建外面，而不是
+              // 整个 _buildBody / 整个 itemBuilder：前者会让每条判定重算行数、折叠
+              // 入口、投票卡与页脚这些和判定无关的 slot，后者会把 suggestion slot
+              // 与高亮包装也一起重建。这里也绝不调 loadingState.refresh()：那条路径
+              // 经 ever -> _onGuardCommit 回环，会把回填重新判一遍。
+              final child = Obx(() {
+                controller.guardAiRevision.value;
+                return ReplyItemGrpc(
+                  replyItem: replyItem,
+                  replyLevel: widget.replyLevel,
+                  contentGuardPresentation: guardPresentationFor(
+                    // The controller owns the projection; the widget parameter
+                    // stays as an explicit override for a caller that supplies its
+                    // own list. All of them are null when ContentGuard is not
+                    // active, and then every row renders exactly as before.
+                    projection:
+                        widget.contentGuardProjection ??
+                        controller.contentGuardProjection,
+                    // The SAME facts object the controller registered the row
+                    // with; a separate read could straddle a settings change and
+                    // leave the row pending forever.
+                    policyFacts: controller.guardPolicyFacts,
+                    index: index,
+                    reply: replyItem,
+                  ),
+                  replyReply: controller.replyReply,
+                  onReply: controller.onReply,
+                  onDelete: (item, subIndex) =>
+                      controller.onRemove(index, item, subIndex),
+                  upMid: controller.upMid,
+                  getTag: () => heroTag,
+                  onCheckReply: controller.onCheckReply,
+                  onToggleTop: (item) => controller.onToggleTop(
+                    item,
+                    index,
+                    controller.videoCtr.aid,
+                    controller.effectiveVideoType.replyType,
+                  ),
+                  translatedText: translated != null && translated.isNotEmpty
+                      ? translated
+                      : null,
+                  isTranslating: translated != null && translated.isEmpty,
+                  isOfficialFolded: controller.foldedIds.contains(
+                    rpid.toInt(),
+                  ),
+                  onTranslate: () => controller.translateReply(replyItem),
+                );
+              });
               if (replyItem.id == controller.targetRootRpId) {
                 return controller.colorAnimWrapper(
                   colorScheme,

@@ -1,0 +1,690 @@
+/// Drives ContentGuard's AI back-fill (slice 1C-3) through a fake transport.
+///
+/// ## What is under test
+///
+/// The driver in ReplyGuardListMixin, end to end: a list is committed, the static
+/// pass decides its rows, a batch is built and sent, and each verdict the
+/// transport streams back is applied (or refused) by the same code the page runs.
+/// Nothing here re-implements the driver: the controller is a real
+/// RootReplyController subclass, the pipeline is the real ContentGuardService,
+/// and the only fake is the network transport.
+///
+/// ## Why the AI rules matter to these checks
+///
+/// AiVerdictSource.createRules() must be part of the owner's rule set
+/// (reply_guard_mixin.dart attaches it while aiGuardEnabled). Without those two
+/// "tags IN [...]" rules the tags _applyAiVerdict passes in reach no rule, every
+/// verdict recomputes the static presentation, PresenterStore.putCurrent refuses
+/// the identical row and guardAiRevision never moves. Every "applies" assertion
+/// below would then fail - which is exactly what makes these checks able to tell
+/// a working back-fill from an inert one.
+///
+/// ## Determinism
+///
+/// No real timers and no real network. The fake transport hands out a
+/// StreamController per batch, so a test decides when (and whether) a batch
+/// finishes; the driver's detached passes are driven to completion with
+/// pumpEventQueue(). Nothing sleeps and nothing races.
+library;
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
+    show Content, MainListReply, Member, ReplyInfo;
+import 'package:PiliPlus/grpc/reply.dart' show ReplyGrpc;
+import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
+import 'package:PiliPlus/pages/common/reply/reply_guard_mixin.dart';
+import 'package:PiliPlus/services/content_guard/operator/ai/ai_transport.dart';
+import 'package:PiliPlus/services/content_guard/source/ai_verdict_source.dart';
+import 'package:PiliPlus/services/content_guard/storage/content_guard_storage_keys.dart';
+import 'package:PiliPlus/utils/path_utils.dart';
+import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:fixnum/fixnum.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+
+import '../support/test_root_reply_controller.dart';
+
+/// Transport double in the shape ai_reply_operator_test.dart established: every
+/// call is recorded, and the stream it hands back is driven by the test.
+final class _FakeTransport implements AiVerdictTransport {
+  final List<AiBatchRequest> calls = <AiBatchRequest>[];
+  final List<StreamController<String>> sources = <StreamController<String>>[];
+
+  @override
+  Stream<String> streamBatch(AiBatchRequest request) {
+    calls.add(request);
+    final source = StreamController<String>();
+    sources.add(source);
+    return source.stream;
+  }
+
+  /// Whether the batch at [index] still has a live subscriber.
+  ///
+  /// This is how a check distinguishes "the driver dropped the item on a
+  /// validity test" from "the driver cancelled the batch".
+  bool hasSubscriber(int index) => sources[index].hasListener;
+
+  /// Feeds one JSONL line into the batch at [index], then lets the driver settle.
+  Future<void> emit(int index, String line) async {
+    sources[index].add(line);
+    await _settle();
+  }
+
+  /// Fails the batch at [index] on its error channel.
+  Future<void> fail(int index, Object error) async {
+    sources[index].addError(error);
+    await _settle();
+  }
+
+  /// Ends the batch at [index] normally: the model simply stopped answering.
+  ///
+  /// A finished batch leaves no in-flight subscription, which is the condition
+  /// under which the per-row "already scheduled" marks have to survive.
+  Future<void> finish(int index) async {
+    if (!sources[index].isClosed) await sources[index].close();
+    await _settle();
+  }
+
+  Future<void> dispose() async {
+    for (final source in sources) {
+      if (!source.isClosed) await source.close();
+    }
+  }
+}
+
+/// A controller whose AI wiring is set by the test.
+class _GuardedController extends TestRootReplyController
+    with ReplyGuardListMixin<MainListReply> {
+  _GuardedController({
+    required super.oid,
+    required super.replyType,
+    this.transport,
+    this.modelId = 'test-model',
+  });
+
+  final AiVerdictTransport? transport;
+
+  @override
+  final String modelId;
+
+  @override
+  AiVerdictTransport? get aiVerdictTransport => transport;
+
+  @override
+  String get aiModelId => modelId;
+}
+
+/// A controller that overrides nothing: the production default of this slice.
+///
+/// Proves the mixin's own defaults (null transport, empty model id) keep the AI
+/// pass off, rather than only proving that a test-owned field defaults to null.
+class _DefaultAiController extends TestRootReplyController
+    with ReplyGuardListMixin<MainListReply> {
+  _DefaultAiController({required super.oid, required super.replyType});
+}
+
+/// One root comment.
+///
+/// like/count are left unset on purpose: the planner then sees "unknown
+/// engagement" instead of a zero and promotes no thread, so batch row ids keep
+/// list order.
+ReplyInfo _reply({required int id, required String message, int mid = 9001}) =>
+    ReplyInfo(
+      id: Int64(id),
+      mid: Int64(mid),
+      ctime: Int64(1700000000),
+      content: Content()..message = message,
+      member: Member()..level = Int64(6),
+    );
+
+/// One verdict line in the operator's JSONL wire format.
+String _verdictLine(
+  String rowId, {
+  String verdict = 'block',
+  String confidence = 'high',
+}) => '{"rowId":"$rowId","verdict":"$verdict","confidence":"$confidence"}\n';
+
+/// Runs the event loop until the driver's detached passes have finished.
+Future<void> _settle() async {
+  for (var i = 0; i < 5; i++) {
+    await pumpEventQueue();
+  }
+}
+
+/// Commits [rows] as the list on screen, through the public state the page uses.
+Future<void> _commit(
+  ReplyController<MainListReply> controller,
+  List<ReplyInfo> rows,
+) async {
+  controller.loadingState.value = Success<List<ReplyInfo>?>(rows);
+  await _settle();
+}
+
+/// Every key/value currently in the dedicated ContentGuard box.
+Map<dynamic, dynamic> _guardStoreMap() =>
+    Map<dynamic, dynamic>.from(GStorage.contentGuard!.toMap());
+
+/// Prefix of the violation namespace, assembled without interpolation.
+final String _violationMarker =
+    '.' + ContentGuardStorageKeys.violations + '.';
+
+/// Drops the durable namespace while keeping the box-move marker.
+///
+/// The marker is what ContentGuardBoxMove.isReady reads; wiping it would make
+/// every syncContentGuard() retire instead of binding.
+Future<void> _resetGuardStore() async {
+  final box = GStorage.contentGuard!;
+  final stale = <dynamic>[
+    for (final key in box.keys)
+      if (key is String &&
+          key != ContentGuardStorageKeys.boxMoveMarker &&
+          key.startsWith(ContentGuardStorageKeys.root))
+        key,
+  ];
+  for (final key in stale) {
+    await box.delete(key);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory tempDir;
+
+  setUpAll(() async {
+    tempDir = await Directory.systemTemp.createTemp('pili_ai_commit_test_');
+    debugSetAppSupportDirPath(tempDir.path);
+    await GStorage.init();
+    expect(
+      GStorage.contentGuard,
+      isNotNull,
+      reason: 'syncContentGuard degrades without the dedicated box',
+    );
+    // The one-shot move has already finished for this install; every check below
+    // depends on the guard accepting the namespace.
+    await GStorage.contentGuard!.put(
+      ContentGuardStorageKeys.boxMoveMarker,
+      ContentGuardStorageKeys.boxMoveDone,
+    );
+  });
+
+  setUp(() async {
+    await GStorage.setting.put(SettingBoxKey.contentGuardEnabled, true);
+    await GStorage.setting.put(
+      SettingBoxKey.contentGuardSuggestionsEnabled,
+      false,
+    );
+    await _resetGuardStore();
+    // The static filter's caches are global; reset them so no check inherits a
+    // keyword or goods verdict from another one.
+    ReplyGrpc
+      ..enableFilter = false
+      ..replyRegExp = RegExp('', caseSensitive: false)
+      ..antiGoodsReply = false
+      ..minLevelForReply = 0
+      ..showBlockedReplyBanner = false;
+    for (final key in <String>[
+      SettingBoxKey.enableAtFilter,
+      SettingBoxKey.enableAtFilterPureAt,
+      SettingBoxKey.enableAtFilterBodyLength,
+      SettingBoxKey.enableAtFilterAtCount,
+      SettingBoxKey.enableAtFilterLikeExempt,
+    ]) {
+      await GStorage.setting.put(key, false);
+    }
+  });
+
+  tearDownAll(() async {
+    await GStorage.close();
+    if (tempDir.existsSync()) {
+      await tempDir.delete(recursive: true);
+    }
+  });
+
+  /// Binds a controller the way a page does, and closes it before the next test.
+  _GuardedController bind({
+    required String tag,
+    AiVerdictTransport? transport,
+    String modelId = 'test-model',
+  }) {
+    final controller = _GuardedController(
+      oid: 4321,
+      replyType: 1,
+      transport: transport,
+      modelId: modelId,
+    );
+    Get.put<_GuardedController>(controller, tag: tag);
+    addTearDown(() {
+      if (!controller.isClosed) controller.onClose();
+    });
+    return controller;
+  }
+
+  test('ai_disabled_by_default_changes_nothing', () async {
+    // (a) The mixin's own default: no transport, no model id. This is the
+    // production state of the slice, so it must be the default and not merely a
+    // field a test left null.
+    final plain = _DefaultAiController(oid: 4321, replyType: 1);
+    Get.put<_DefaultAiController>(plain, tag: 'default');
+    addTearDown(() {
+      if (!plain.isClosed) plain.onClose();
+    });
+    expect(plain.aiVerdictTransport, isNull);
+    expect(plain.aiModelId, isEmpty);
+    expect(plain.aiGuardEnabled, isFalse);
+
+    await plain.syncContentGuard();
+    await _commit(plain, <ReplyInfo>[_reply(id: 1001, message: 'first body')]);
+
+    // The static pass really ran: the row carries a decision, not a pending
+    // placeholder. Without this the empty call list below would prove nothing.
+    expect(plain.contentGuardProjection, isNotNull);
+    expect(
+      plain.contentGuardProjection!.forContentId('1001')!.isAllowed,
+      isTrue,
+    );
+    expect(plain.guardAiRevision.value, 0);
+    expect(plain.guardAiLastFailureCode, isNull);
+
+    // (b) A wired transport with an empty model id: the fake is reachable, and
+    // is still never called.
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final noModel = bind(tag: 'no-model', transport: fake, modelId: '');
+    expect(noModel.aiVerdictTransport, isNotNull);
+    expect(noModel.aiGuardEnabled, isFalse);
+
+    await noModel.syncContentGuard();
+    await _commit(noModel, <ReplyInfo>[
+      _reply(id: 2001, message: 'second body'),
+    ]);
+
+    expect(fake.calls, isEmpty);
+    expect(fake.sources, isEmpty);
+    expect(noModel.guardAiRevision.value, 0);
+    expect(noModel.guardAiLastFailureCode, isNull);
+  });
+
+  test('empty_plan_sends_nothing', () async {
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'empty-plan', transport: fake);
+    await controller.syncContentGuard();
+
+    // A decided row whose body is blank: the static pass has a verdict for it, so
+    // it reaches the scheduler, and the scheduler must drop it there.
+    await _commit(controller, <ReplyInfo>[_reply(id: 1001, message: '   ')]);
+
+    expect(
+      controller.contentGuardProjection!.forContentId('1001')!.isAllowed,
+      isTrue,
+      reason: 'the row is decided, so "nothing sent" is the blank-body rule',
+    );
+    expect(fake.calls, isEmpty);
+    expect(fake.sources, isEmpty);
+    expect(controller.guardAiRevision.value, 0);
+  });
+
+  test('first_verdict_applies_before_stream_done', () async {
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'first-verdict', transport: fake);
+    await controller.syncContentGuard();
+    await _commit(controller, <ReplyInfo>[
+      _reply(id: 1001, message: 'a sharp comment'),
+    ]);
+
+    expect(fake.calls, hasLength(1));
+    final before = controller.contentGuardProjection!.forContentId('1001')!;
+    expect(before.isAllowed, isTrue);
+    expect(controller.guardAiRevision.value, 0);
+
+    // One verdict, and the stream is deliberately left open.
+    fake.sources.single.add(_verdictLine('r0'));
+    await _settle();
+
+    expect(
+      fake.sources.single.isClosed,
+      isFalse,
+      reason: 'the apply must not wait for the batch to finish',
+    );
+    expect(fake.hasSubscriber(0), isTrue);
+    expect(controller.guardAiRevision.value, 1);
+
+    final after = controller.contentGuardProjection!.forContentId('1001')!;
+    expect(after.isCollapsed, isTrue, reason: 'block + high collapses the row');
+    expect(after.reasonCodes, contains(AiVerdictSource.collapseReasonCode));
+    expect(after.contentVersion, before.contentVersion);
+  });
+
+  test('stale_lease_or_edited_row_is_dropped', () async {
+    // (a) The lease is gone before the verdict is emitted.
+    final leaseFake = _FakeTransport();
+    addTearDown(leaseFake.dispose);
+    final leaseController = bind(tag: 'stale-lease', transport: leaseFake);
+    await leaseController.syncContentGuard();
+    await _commit(leaseController, <ReplyInfo>[
+      _reply(id: 1001, message: 'a sharp comment'),
+    ]);
+
+    final leaseBefore =
+        leaseController.contentGuardProjection!.forContentId('1001')!;
+    expect(leaseBefore.isAllowed, isTrue);
+
+    // Switching the feature off is the documented way contentGuardLease stops
+    // answering: the batch loses its lease while its stream stays open.
+    await GStorage.setting.put(SettingBoxKey.contentGuardEnabled, false);
+    expect(leaseController.contentGuardLease, isNull);
+    expect(
+      leaseFake.hasSubscriber(0),
+      isTrue,
+      reason: 'the drop must come from the lease, not from a cancel',
+    );
+
+    leaseFake.sources.single.add(_verdictLine('r0'));
+    await _settle();
+
+    expect(leaseController.guardAiRevision.value, 0);
+    expect(leaseController.guardAiLastFailureCode, isNull);
+    expect(
+      leaseController.contentGuardProjection!.forContentId('1001')!.isAllowed,
+      isTrue,
+      reason: 'the projection must not move for a verdict that lost its lease',
+    );
+    await GStorage.setting.put(SettingBoxKey.contentGuardEnabled, true);
+
+    // (b) The row's payload revision moves after the batch was built.
+    final editedFake = _FakeTransport();
+    addTearDown(editedFake.dispose);
+    final editedController = bind(tag: 'edited-row', transport: editedFake);
+    await editedController.syncContentGuard();
+    final rows = <ReplyInfo>[_reply(id: 3001, message: 'original body')];
+    await _commit(editedController, rows);
+
+    final editedBefore =
+        editedController.contentGuardProjection!.forContentId('3001')!;
+    expect(editedBefore.isAllowed, isTrue);
+
+    // An edit after scheduling: the verdict is about text that is no longer on
+    // screen, so _aiTargetRow must refuse it. The lease and the subscription are
+    // untouched here, which is what isolates this check from (a).
+    rows.single.content.message = 'edited body';
+
+    editedFake.sources.single.add(_verdictLine('r0'));
+    await _settle();
+
+    expect(
+      editedFake.hasSubscriber(0),
+      isTrue,
+      reason: 'still subscribed: only the row-version check can drop this',
+    );
+    expect(editedController.guardAiRevision.value, 0);
+    expect(
+      editedController.contentGuardProjection!.forContentId('3001')!.isAllowed,
+      isTrue,
+    );
+  });
+
+  test('ai_backfill_never_writes_ledger', () async {
+    // A goods comment is the one static reason that attributes a violation
+    // (StaticReplyAttribution.goods is true), so the static pass writes a ledger
+    // entry. A *recording* AI pass would then merge its own reason code into that
+    // entry - a structural change, independent of the clock.
+    ReplyGrpc.antiGoodsReply = true;
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'ledger', transport: fake);
+    await controller.syncContentGuard();
+    await _commit(controller, <ReplyInfo>[
+      _reply(id: 4001, message: 'look https://gaoneng.bilibili.com/tetris/1'),
+    ]);
+
+    expect(
+      controller.contentGuardProjection!.forContentId('4001')!.isCollapsed,
+      isTrue,
+      reason: 'the attributed static verdict must exist before it is compared',
+    );
+
+    final before = _guardStoreMap();
+    expect(
+      before.keys.where(
+        (key) => key.toString().contains(_violationMarker),
+      ),
+      isNotEmpty,
+      reason: 'no ledger entry means there is nothing to show a write against',
+    );
+
+    await fake.emit(0, _verdictLine('r0'));
+
+    // Indirect by necessity: the AI pass reaches evaluate through the private
+    // owner, so the PipelineResult.violation it returns is not reachable here.
+    // What is reachable is the durable namespace, and recordLedger: false must
+    // leave every key *and* every value untouched.
+    expect(_guardStoreMap(), equals(before));
+    expect(controller.guardAiRevision.value, 1);
+  });
+
+  test('no_beginlist_no_refresh_on_ai_backfill', () async {
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'no-refresh', transport: fake);
+    await controller.syncContentGuard();
+    await _commit(controller, <ReplyInfo>[
+      _reply(id: 5001, message: 'a sharp comment'),
+    ]);
+
+    final bridge = controller.contentGuardBridge!;
+    final generation = bridge.generation;
+    var notifications = 0;
+    final worker = ever<LoadingState<List<ReplyInfo>?>>(
+      controller.loadingState,
+      (_) => notifications++,
+    );
+    addTearDown(worker.dispose);
+    notifications = 0;
+
+    await fake.emit(0, _verdictLine('r0'));
+
+    // The apply landed...
+    expect(controller.guardAiRevision.value, 1);
+    expect(
+      controller.contentGuardProjection!.forContentId('5001')!.isCollapsed,
+      isTrue,
+    );
+    // ...without re-entering the commit path: same list state, same generation.
+    expect(identical(controller.contentGuardBridge, bridge), isTrue);
+    expect(
+      bridge.generation,
+      generation,
+      reason: 'beginList would have advanced the bridge generation',
+    );
+    expect(
+      notifications,
+      0,
+      reason: 'loadingState.refresh() would have notified the commit listener',
+    );
+  });
+
+  test('blank_root_text_is_skipped', () async {
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'blank-row', transport: fake);
+    await controller.syncContentGuard();
+    await _commit(controller, <ReplyInfo>[
+      _reply(id: 6001, message: 'kept body'),
+      _reply(id: 6002, message: '   '),
+    ]);
+
+    expect(fake.calls, hasLength(1));
+    final rows = fake.calls.single.rows;
+    expect(rows.map((row) => row.text).toList(), <String>['kept body']);
+    expect(rows.map((row) => row.rowId).toList(), <String>['r0']);
+    expect(rows.every((row) => row.text.trim().isNotEmpty), isTrue);
+    expect(controller.guardAiRevision.value, 0);
+  });
+
+  test('partial_failure_keeps_applied_rows', () async {
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'partial', transport: fake);
+    await controller.syncContentGuard();
+    await _commit(controller, <ReplyInfo>[
+      _reply(id: 7001, message: 'first sharp comment'),
+      _reply(id: 7002, message: 'second comment'),
+    ]);
+
+    expect(fake.calls.single.rows, hasLength(2));
+
+    // The first verdict really lands before the failure is injected.
+    await fake.emit(0, _verdictLine('r0'));
+    expect(controller.guardAiRevision.value, 1);
+    expect(
+      controller.contentGuardProjection!.forContentId('7001')!.isCollapsed,
+      isTrue,
+    );
+    expect(
+      controller.contentGuardProjection!.forContentId('7002')!.isAllowed,
+      isTrue,
+    );
+
+    await fake.fail(
+      0,
+      const AiTransportException('transport_down', retryable: false),
+    );
+
+    expect(controller.guardAiLastFailureCode, 'transport_down');
+    // Nothing is rolled back: the failure is about the rows with no verdict.
+    expect(controller.guardAiRevision.value, 1);
+    expect(
+      controller.contentGuardProjection!.forContentId('7001')!.isCollapsed,
+      isTrue,
+    );
+  });
+
+  test('cancel_stops_further_apply', () async {
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'cancel', transport: fake);
+    await controller.syncContentGuard();
+    await _commit(controller, <ReplyInfo>[
+      _reply(id: 8001, message: 'first sharp comment'),
+      _reply(id: 8002, message: 'second sharp comment'),
+    ]);
+
+    expect(fake.hasSubscriber(0), isTrue);
+    await fake.emit(0, _verdictLine('r0'));
+    expect(controller.guardAiRevision.value, 1);
+
+    // Retiring the list cancels the live batch.
+    controller.onClose();
+    await _settle();
+    expect(
+      fake.hasSubscriber(0),
+      isFalse,
+      reason: 'onClose must cancel the in-flight batch, not just guard it',
+    );
+
+    // Anything the transport still emits afterwards must apply nowhere.
+    fake.sources.single.add(_verdictLine('r1'));
+    await _settle();
+    expect(controller.guardAiRevision.value, 1);
+    expect(controller.contentGuardProjection, isNull);
+  });
+
+  test('refresh_reschedules_after_cancel', () async {
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'refresh', transport: fake);
+    await controller.syncContentGuard();
+
+    final rows = <ReplyInfo>[
+      _reply(id: 9001, message: 'first sharp comment'),
+      _reply(id: 9002, message: 'second comment'),
+      _reply(id: 9003, message: 'third comment'),
+    ];
+    await _commit(controller, rows);
+
+    expect(fake.calls, hasLength(1));
+    expect(
+      fake.calls.single.rows.map((row) => row.rowId).toList(),
+      <String>['r0', 'r1', 'r2'],
+    );
+    expect(controller.guardAiRevision.value, 0);
+
+    // A pull-to-refresh: the same comments come back in a NEW list instance,
+    // which is what a fetch produces and what the state has to observe -
+    // Success compares by value and List equality is identity, so re-assigning
+    // the identical instance would not even notify the commit listener.
+    await _commit(controller, List<ReplyInfo>.of(rows));
+
+    // The replacement cancelled the in-flight batch, so its rows must become
+    // schedulable again. Keeping their "already scheduled" marks would leave the
+    // pass one-shot for the rest of this controller's life: a second call here is
+    // the whole point of this check.
+    expect(fake.calls, hasLength(2));
+    expect(fake.sources, hasLength(2));
+    expect(controller.guardAiRevision.value, 0);
+    expect(
+      fake.calls.last.rows.map((row) => row.rowId).toList(),
+      <String>['r0', 'r1', 'r2'],
+    );
+
+    // The re-scheduled batch is a real one: its verdict still lands.
+    await fake.emit(1, _verdictLine('r0'));
+    expect(controller.guardAiRevision.value, 1);
+    expect(
+      controller.contentGuardProjection!.forContentId('9001')!.isCollapsed,
+      isTrue,
+    );
+  });
+
+  test('append_without_replacement_does_not_resend_judged_rows', () async {
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'append', transport: fake);
+    await controller.syncContentGuard();
+
+    final rows = <ReplyInfo>[
+      _reply(id: 9101, message: 'first sharp comment'),
+      _reply(id: 9102, message: 'second comment'),
+    ];
+    await _commit(controller, rows);
+    expect(fake.calls, hasLength(1));
+    expect(fake.calls.single.rows, hasLength(2));
+
+    // A verdict lands, then the batch ends normally. That end is what leaves the
+    // controller with no in-flight subscription.
+    await fake.emit(0, _verdictLine('r0'));
+    expect(controller.guardAiRevision.value, 1);
+    await fake.finish(0);
+    expect(fake.hasSubscriber(0), isFalse);
+
+    // Load-more, exactly as CommonListController appends: the SAME list instance
+    // grows and the state is refreshed, so ReplyGuardListState.commit sees no
+    // replacement and the generation does not move.
+    rows.add(_reply(id: 9103, message: 'third comment'));
+    controller.loadingState.refresh();
+    await _settle();
+
+    // Only the row that was never sent is judged. The two marks survived (nothing
+    // was cancelled) and, within one generation, their presentations are still
+    // stored - so skipping them is correct, not a lost verdict.
+    expect(fake.calls, hasLength(2));
+    expect(fake.calls.last.rows, hasLength(1));
+    expect(fake.calls.last.rows.single.text, 'third comment');
+    expect(controller.guardAiRevision.value, 1);
+    expect(
+      controller.contentGuardProjection!.forContentId('9101')!.isCollapsed,
+      isTrue,
+      reason: 'the applied verdict survives an append of the same revision',
+    );
+    expect(
+      controller.contentGuardProjection!.forContentId('9102')!.isAllowed,
+      isTrue,
+    );
+  });
+}

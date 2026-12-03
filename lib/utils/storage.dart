@@ -15,6 +15,7 @@ import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/set_int_adapter.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:hive_ce/hive.dart';
 import 'package:path/path.dart' as path;
 
@@ -22,6 +23,14 @@ abstract final class GStorage {
   static late final Box<UserInfoData> userInfo;
   static late final Box<dynamic> historyWord;
   static late final Box<dynamic> localCache;
+
+  /// ContentGuard's own box. Null when it failed to open.
+  ///
+  /// Nullable rather than `late final` on purpose: ContentGuard state is durable
+  /// and must not share the discardable [localCache], but a box that cannot be
+  /// opened may only cost the feature — never the launch. Callers treat null as
+  /// "guard unavailable" and fall back to the pre-ContentGuard static path.
+  static Box<dynamic>? contentGuard;
   static late final Box<dynamic> setting;
   static late final Box<dynamic> video;
   static late final Box<int> watchProgress;
@@ -46,6 +55,9 @@ abstract final class GStorage {
           return deletedEntries > 4;
         },
       ).then((res) => localCache = res),
+      // ContentGuard ledger. The name matches ContentGuardStorageKeys.boxName;
+      // the literal is repeated because utils must not depend on lib/services.
+      _openContentGuardBox().then((res) => contentGuard = res),
       // 设置
       Hive.openBox('setting').then((res) => setting = res),
       // 搜索历史
@@ -77,6 +89,31 @@ abstract final class GStorage {
       );
     } else {
       reply = null;
+    }
+  }
+
+  /// Opens the ContentGuard box, swallowing every failure into `null`.
+  ///
+  /// The catch is here, not in [init]'s caller, because [init] runs under a
+  /// try/catch that ends in `DeviceUtils.exitApp()`: letting an optional
+  /// feature's box escape would turn a corrupt or locked box into a launch
+  /// failure. A null result only disables the guard.
+  static Future<Box<dynamic>?> _openContentGuardBox() async {
+    try {
+      return await Hive.openBox(
+        'contentGuard',
+        // Same rule as [localCache]: ContentGuard rewrites entries (records are
+        // updated in place and evicted), so deleted slots accumulate and would
+        // never be reclaimed without a strategy.
+        compactionStrategy: (int entries, int deletedEntries) {
+          return deletedEntries > 4;
+        },
+      );
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('contentGuard box open error: $e');
+      }
+      return null;
     }
   }
 
@@ -145,7 +182,14 @@ abstract final class GStorage {
   }
 
   static bool _matchesSettingType(Object current, Object? value) {
-    if (current is List) return value is List;
+    if (current is List) {
+      if (value is! List) return false;
+      // 元素类型也要一致，消费侧会做强转（如 speedList 的 List<double>.from）
+      return current.isEmpty ||
+          value.isEmpty ||
+          current.first.runtimeType == value.first.runtimeType ||
+          current.first is Map && value.first is Map;
+    }
     if (current is Map) return value is Map;
     if (current is String) return value is String;
     if (current is bool) return value is bool;
@@ -194,6 +238,7 @@ abstract final class GStorage {
       userInfo.compact(),
       historyWord.compact(),
       localCache.compact(),
+      ?contentGuard?.compact(),
       setting.compact(),
       video.compact(),
       Accounts.account.compact(),
@@ -207,6 +252,7 @@ abstract final class GStorage {
       userInfo.close(),
       historyWord.close(),
       localCache.close(),
+      ?contentGuard?.close(),
       setting.close(),
       video.close(),
       Accounts.account.close(),
@@ -220,6 +266,9 @@ abstract final class GStorage {
       userInfo.clear(),
       historyWord.clear(),
       localCache.clear(),
+      // Cleared with the rest. The box-move marker goes too, so the next launch
+      // starts an empty pass instead of reading a stale 'done'.
+      ?contentGuard?.clear(),
       setting.clear(),
       video.clear(),
       Accounts.clear(),

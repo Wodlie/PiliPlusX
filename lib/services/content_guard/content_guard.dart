@@ -23,7 +23,7 @@ export 'package:PiliPlus/services/content_guard/operator/operator_registry.dart'
 export 'package:PiliPlus/services/content_guard/operator/static/static_operators.dart';
 
 // ---------------------------------------------------------------------------
-// Added by WP-3: the policy layer (rule data, strict schema, migration, engine).
+// Added by WP-3: the policy layer (rule data, strict schema, engine).
 // ---------------------------------------------------------------------------
 export 'package:PiliPlus/services/content_guard/policy/policy.dart';
 

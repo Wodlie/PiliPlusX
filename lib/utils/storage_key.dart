@@ -328,6 +328,15 @@ abstract final class SettingBoxKey {
       'accountHealthRecheckIntervalHours';
 
   static const String foldDepth = 'foldDepth';
+
+  /// AI 远程判定（ContentGuard）的三项配置：开关、端点、模型。
+  ///
+  /// 放在 `setting` 而不是 ContentGuard 专用 box，是因为它们不是秘密：用户理应
+  /// 能在设置备份/WebDAV 里带上自己填的端点与模型（另有一把不导出的密钥，见
+  /// `ContentGuardStorageKeys.aiApiKey`）。
+  static const String contentGuardAiEnabled = 'contentGuardAiEnabled',
+      contentGuardAiEndpoint = 'contentGuardAiEndpoint',
+      contentGuardAiModel = 'contentGuardAiModel';
 }
 
 abstract final class LocalCacheKey {
