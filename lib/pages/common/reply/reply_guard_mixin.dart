@@ -47,6 +47,8 @@ import 'package:PiliPlus/grpc/reply.dart' show ReplyGrpc;
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
 import 'package:PiliPlus/pages/common/reply/reply_guard_live_policy.dart';
+import 'package:PiliPlus/services/content_guard/feedback/feedback_recorder.dart';
+import 'package:PiliPlus/services/content_guard/feedback/reply_feedback_sink.dart';
 import 'package:PiliPlus/services/content_guard/model/account_scope.dart';
 import 'package:PiliPlus/services/content_guard/model/account_scope_adapter.dart';
 import 'package:PiliPlus/services/content_guard/model/content_context.dart';
@@ -925,6 +927,27 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
         // in place, which is a static-filter input, so this also moves every
         // row's revision for that author.
         Pref.setBlackMid(mid);
+        // Only after the local block landed. The target is the AUTHOR, not the
+        // reply the card was drawn for: accepting a suggestion is a stance on
+        // the person. Not awaited, so a ledger write cannot fail the accept.
+        //
+        // Built from _boundAccount rather than through
+        // contentGuardFeedbackSink(Account): this list is scoped to a
+        // verified AccountScope, and re-deriving a scope from a live Account
+        // would decide the write twice.
+        final store = GStorage.contentGuard;
+        final bound = _boundAccount;
+        if (store != null && bound != null) {
+          unawaited(
+            ReplyFeedbackSink(
+              recorder: FeedbackRecorder(
+                store: HiveKeyValueStore(store),
+                account: bound,
+              ),
+              scope: bound,
+            ).onAuthorBlocked(authorId: anchor.authorUid),
+          );
+        }
         // The local blacklist is now a filter input for this author's rows, so
         // re-derive the facts before re-judging them: their old verdicts and
         // their old static snapshots were computed for a configuration that no

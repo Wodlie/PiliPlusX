@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:PiliPlus/common/assets.dart';
@@ -30,6 +31,7 @@ import 'package:PiliPlus/utils/bili_utils.dart';
 import 'package:PiliPlus/http/reply.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/pages/common/common_list_controller.dart';
+import 'package:PiliPlus/pages/common/reply/reply_guard_feedback.dart';
 import 'package:PiliPlus/pages/dynamics/widgets/vote.dart';
 import 'package:PiliPlus/pages/member/widget/medal_widget.dart';
 import 'package:PiliPlus/pages/save_panel/view.dart';
@@ -2138,6 +2140,19 @@ class _ReplyItemGrpcState extends State<ReplyItemGrpc> {
               onTap: () {
                 Get.back();
                 Pref.setBlackMid(item.mid.toInt());
+                // Only after the local block landed, and never awaited: a ledger
+                // write must not turn a working block into an error. The target
+                // is the AUTHOR, not this comment — blocking a person is a
+                // stance on the person, and the recorder keys one row per target.
+                final sink = contentGuardFeedbackSink(Accounts.reply);
+                if (sink != null) {
+                  unawaited(
+                    sink.onAuthorBlocked(
+                      authorId: item.mid.toString(),
+                      commentText: item.content.message,
+                    ),
+                  );
+                }
                 onDelete();
                 SmartDialog.showToast('屏蔽成功');
                 return;

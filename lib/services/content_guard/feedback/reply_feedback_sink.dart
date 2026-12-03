@@ -70,6 +70,54 @@ final class ReplyFeedbackSink {
     videoTitle: videoTitle,
   );
 
+  /// Records a block on [authorId]: the user put this author on the local
+  /// blacklist, so their stance is on the person, not on the reply they read.
+  ///
+  /// [authorId] is the target and no comment id is taken, deliberately: a
+  /// comment-targeted row would make one blocked author ten unrelated records,
+  /// one per comment the user happened to see first, and "did this user block
+  /// this person" would have to be re-derived from all of them. The recorder
+  /// keys one row per target, so blocking the same author again lands on the
+  /// same row.
+  ///
+  /// No de-duplication against an earlier report is needed here — that is
+  /// structural, not conditional: report has weight 4 and block 3 on the same
+  /// author target, so a block after a report is [FeedbackOutcome.downgraded]
+  /// and writes nothing, and a report after a block is
+  /// [FeedbackOutcome.upgraded] and replaces the row with the report.
+  ///
+  /// Returns null on the same terms as [onLikeToggled].
+  Future<FeedbackOutcome?> onAuthorBlocked({
+    required String authorId,
+    String? commentText,
+    String? videoTitle,
+  }) async {
+    // Same swallowing as _toggle: the block has already been applied by the
+    // time this runs, so a ledger write must not surface as a failure of the
+    // action the user took.
+    try {
+      // Checked before the write and again after it, for the reason _toggle
+      // documents: the awaited write can outlive the account it was started
+      // under, and a row that crossed that window is not this account's.
+      if (!_isOwnScope()) {
+        return null;
+      }
+      final event = FeedbackEvent(
+        accountScopeId: _scope.durableId,
+        target: FeedbackTarget.author,
+        targetId: authorId,
+        kind: FeedbackKind.block,
+        occurredAtMs: _nowMs(),
+        targetText: commentText,
+        videoTitle: videoTitle,
+      );
+      final outcome = await _recorder.record(event);
+      return _isOwnScope() ? outcome : null;
+    } on Object {
+      return null;
+    }
+  }
+
   Future<FeedbackOutcome?> _toggle({
     required FeedbackKind kind,
     required bool removing,

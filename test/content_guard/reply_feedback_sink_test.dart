@@ -72,6 +72,7 @@ final AccountScope _accountA = _accountOf(1001);
 final AccountScope _accountB = _accountOf(2002);
 
 const String _commentId = 'rpid-42';
+const String _authorId = '9001';
 const int _now = 1700000000000;
 
 void main() {
@@ -259,6 +260,101 @@ void main() {
       ),
       isNull,
     );
+  });
+
+  test('author_block_records_an_author_event', () async {
+    final outcome = await sink.onAuthorBlocked(
+      authorId: _authorId,
+      commentText: 'their reply',
+      videoTitle: 'a video',
+    );
+
+    expect(outcome, FeedbackOutcome.inserted);
+    final event = stored()!;
+    expect(event.kind, FeedbackKind.block);
+    // The person, not the comment they happened to write: one row per author.
+    expect(event.target, FeedbackTarget.author);
+    expect(event.targetId, _authorId);
+    expect(event.accountScopeId, _accountA.durableId);
+    expect(event.occurredAtMs, _now);
+    expect(event.targetText, 'their reply');
+    expect(event.videoTitle, 'a video');
+  });
+
+  test('repeated_author_block_is_unchanged', () async {
+    await sink.onAuthorBlocked(authorId: _authorId);
+    final putsAfterFirst = store.puts;
+
+    final outcome = await sink.onAuthorBlocked(authorId: _authorId);
+
+    expect(outcome, FeedbackOutcome.unchanged);
+    expect(store.puts, putsAfterFirst);
+    expect(stored()!.occurredAtMs, _now);
+  });
+
+  test('block_then_report_upgrades_to_report', () async {
+    await sink.onAuthorBlocked(authorId: _authorId);
+
+    final outcome = await recorder.record(
+      FeedbackEvent(
+        accountScopeId: _accountA.durableId,
+        target: FeedbackTarget.author,
+        targetId: _authorId,
+        kind: FeedbackKind.report,
+        occurredAtMs: _now + 1,
+      ),
+    );
+
+    expect(outcome, FeedbackOutcome.upgraded);
+    expect(stored()!.kind, FeedbackKind.report);
+  });
+
+  test('report_then_block_does_not_downgrade', () async {
+    await recorder.record(
+      FeedbackEvent(
+        accountScopeId: _accountA.durableId,
+        target: FeedbackTarget.author,
+        targetId: _authorId,
+        kind: FeedbackKind.report,
+        occurredAtMs: _now,
+      ),
+    );
+    final putsAfterReport = store.puts;
+
+    final outcome = await sink.onAuthorBlocked(authorId: _authorId);
+
+    // A deliberate report outranks a block on the same author, so the block
+    // writes nothing: de-duplication against "already reported" is structural.
+    expect(outcome, FeedbackOutcome.downgraded);
+    expect(store.puts, putsAfterReport);
+    expect(stored()!.kind, FeedbackKind.report);
+    expect(stored()!.occurredAtMs, _now);
+  });
+
+  test('author_block_from_a_foreign_scope_writes_nothing', () async {
+    final foreign = ReplyFeedbackSink(
+      recorder: recorder,
+      scope: _accountB,
+      nowMs: () => _now,
+    );
+
+    expect(await foreign.onAuthorBlocked(authorId: _authorId), isNull);
+    expect(store.puts, 0);
+    expect(store.values, isEmpty);
+  });
+
+  test('author_block_swallows_recorder_failures', () async {
+    final failing = ReplyFeedbackSink(
+      recorder: FeedbackRecorder(
+        store: _ThrowingStore(),
+        account: _accountA,
+        nowMs: () => _now,
+      ),
+      scope: _accountA,
+      nowMs: () => _now,
+    );
+
+    expect(await failing.onAuthorBlocked(authorId: _authorId), isNull);
   });
 
   test('accessor_is_null_without_the_box', () {
