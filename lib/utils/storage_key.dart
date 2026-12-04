@@ -194,7 +194,8 @@ abstract final class SettingBoxKey {
       mineTabs = 'mineTabs',
       buvid = 'buvid',
       filterIntro = 'filterIntro',
-      showRefreshFAB = 'showRefreshFAB';
+      showRefreshFAB = 'showRefreshFAB',
+      autoWearMedal = 'autoWearMedal';
 
   static const String superChatType = 'superChatType',
       enableFullScreenSC = 'enableFullScreenSC',

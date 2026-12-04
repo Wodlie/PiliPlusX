@@ -387,9 +387,9 @@ class VideoReplyReplyController extends ReplyController<DetailListReply>
   void buildTree() {
     final data = loadingState.rawValue.dataOrNull;
     if (data == null || data.isEmpty) return;
-    showReplyTree = true;
     final seen = HashSet<Int64>();
     data.retainWhere((i) => seen.add(i.id));
+    showReplyTree = true;
     replyTree.value = ReplyTree.build(
       data: data,
       seen: seen,

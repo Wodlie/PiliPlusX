@@ -317,11 +317,12 @@ class AnonymousAccount extends Account {
 
   @override
   Future<void> delete() {
+    grpcHeaders['x-bili-fawkes-req-bin'] = GrpcHeaders.fawkes;
     activated = false;
     return Future.wait([
       cookieJar.deleteAll(),
       Pref.deleteGuestBuvid(),
-    ]).whenComplete(cookieJar.setBuvid3);
+    ]).whenComplete(_getBuvid);
   }
 
   static final _instance = AnonymousAccount._();

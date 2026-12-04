@@ -13,6 +13,7 @@ import 'package:PiliPlus/pages/dynamics_detail/view.dart';
 import 'package:PiliPlus/pages/dynamics_topic/view.dart';
 import 'package:PiliPlus/pages/dynamics_topic_rcmd/view.dart';
 import 'package:PiliPlus/pages/fan/view.dart';
+import 'package:PiliPlus/pages/fans_medal/view.dart';
 import 'package:PiliPlus/pages/fav/view.dart';
 import 'package:PiliPlus/pages/fav_create/view.dart';
 import 'package:PiliPlus/pages/fav_detail/view.dart';
@@ -202,5 +203,6 @@ class Routes {
       name: '/contentGuardProfile',
       page: () => const ContentGuardProfilePage(),
     ),
+    GetPage(name: '/fansMedal', page: () => const FansMedalPage()),
   ];
 }
