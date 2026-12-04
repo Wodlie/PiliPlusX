@@ -215,7 +215,7 @@ final class AccountScope {
   /// "the durable-scope migration may run" — `durable_scope_bootstrap` and
   /// `durable_scope_migration` — therefore keeps skipping guests.
   bool get hasStableDurableId =>
-      _durableId != null && !_durableId!.startsWith(localGuestIdPrefix);
+      _durableId != null && !_durableId.startsWith(localGuestIdPrefix);
 
   /// Whether two scopes persist into the same namespace.
   bool sharesDurableNamespaceWith(AccountScope other) =>
