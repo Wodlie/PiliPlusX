@@ -60,6 +60,7 @@ import 'package:PiliPlus/pages/setting/pages/bar_set.dart';
 import 'package:PiliPlus/pages/setting/pages/image_block.dart';
 import 'package:PiliPlus/pages/setting/pages/color_select.dart';
 import 'package:PiliPlus/pages/setting/pages/content_guard_profile.dart';
+import 'package:PiliPlus/pages/setting/pages/content_guard_rules.dart';
 import 'package:PiliPlus/pages/setting/pages/display_mode.dart';
 import 'package:PiliPlus/pages/setting/pages/font_setting.dart';
 import 'package:PiliPlus/pages/setting/pages/logs.dart';
@@ -202,6 +203,11 @@ class Routes {
     GetPage(
       name: '/contentGuardProfile',
       page: () => const ContentGuardProfilePage(),
+    ),
+    // 规则卡片（用户自己写的关键词 / 作者规则：建 / 改 / 启停 / 删 / 清空）
+    GetPage(
+      name: '/contentGuardRules',
+      page: () => const ContentGuardRulesPage(),
     ),
     GetPage(name: '/fansMedal', page: () => const FansMedalPage()),
   ];

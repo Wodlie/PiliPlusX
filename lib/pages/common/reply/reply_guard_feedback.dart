@@ -16,6 +16,7 @@ import 'package:PiliPlus/services/content_guard/feedback/profile_repository.dart
 import 'package:PiliPlus/services/content_guard/feedback/reply_feedback_sink.dart';
 import 'package:PiliPlus/services/content_guard/model/account_scope.dart';
 import 'package:PiliPlus/services/content_guard/model/account_scope_adapter.dart';
+import 'package:PiliPlus/services/content_guard/rules/rule_card_repository.dart';
 import 'package:PiliPlus/services/content_guard/storage/key_value_store.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -50,6 +51,20 @@ ProfileRepository? contentGuardProfileRepository(Account account) {
     return null;
   }
   return ProfileRepository(store: store, account: scope);
+}
+
+/// Rule card repository of [account], or null under the same conditions as
+/// [contentGuardFeedbackRecorder].
+RuleCardRepository? contentGuardRuleCardRepository(Account account) {
+  final store = _storeOfGuard();
+  if (store == null) {
+    return null;
+  }
+  final scope = _scopeOf(account);
+  if (scope == null) {
+    return null;
+  }
+  return RuleCardRepository(store: store, account: scope);
 }
 
 /// Tap-driven writer that records a like or a dislike, and nothing wider.

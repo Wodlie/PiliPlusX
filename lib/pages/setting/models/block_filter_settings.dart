@@ -294,6 +294,18 @@ List<SettingsModel> get blockFilterSettings => [
         ? null
         : (context, setState) => Get.toNamed('/contentGuardProfile'),
   ),
+  NormalModel(
+    title: '规则卡片',
+    leading: const Icon(Icons.filter_alt_outlined),
+    // 与上面两条同款：box 打不开就整条入口不可点，而不是让用户点进去看一个
+    // 只会显示「独立存储不可用」的页面。
+    getSubtitle: () => GStorage.contentGuard == null
+        ? '独立存储不可用，暂时无法管理规则卡片'
+        : '维护你自己写的关键词与作者规则：命中的评论折叠或隐藏；保存后需刷新评论列表才生效',
+    onTap: GStorage.contentGuard == null
+        ? null
+        : (context, setState) => Get.toNamed('/contentGuardRules'),
+  ),
   getBanWordModel(
     title: '评论关键词过滤',
     key: SettingBoxKey.banWordForReply,
