@@ -22,6 +22,17 @@
 /// [AiTransportException] carrying a stable code, followed by a normal end of
 /// stream. The operator above turns that into one explicit failure item, so no
 /// exception ever reaches a page and nothing is written to a log.
+///
+/// ## Why this class carries the rule-draft call too
+///
+/// `RuleDraftTransport` is a separate contract with the same endpoint, the same
+/// credential and the same isolation decision. A second file assembling its own
+/// client would be a second place to keep "no account material leaves here"
+/// true, and the one that got forgotten would still look correct. So the draft
+/// call lives here, reuses [_dio], and differs only in payload and extraction.
+///
+/// It is non-streaming because a rule answer is decoded in one shot: a partial
+/// array is not a partial rule set, it is a malformed one.
 library;
 
 import 'dart:async';
@@ -29,10 +40,12 @@ import 'dart:convert';
 
 import 'package:PiliPlus/services/content_guard/operator/ai/ai_transport.dart';
 import 'package:PiliPlus/services/content_guard/operator/ai/ai_verdict.dart';
+import 'package:PiliPlus/services/content_guard/rules/rule_draft_transport.dart';
 import 'package:dio/dio.dart';
 
 /// Streams verdict text from an OpenAI-compatible `/chat/completions` endpoint.
-final class ContentGuardAiProvider implements AiVerdictTransport {
+final class ContentGuardAiProvider
+    implements AiVerdictTransport, RuleDraftTransport {
   ContentGuardAiProvider({
     required this.endpoint,
     required String apiKey,
@@ -54,6 +67,8 @@ final class ContentGuardAiProvider implements AiVerdictTransport {
 
   static const String _doneSentinel = '[DONE]';
   static const String _dataPrefix = 'data:';
+  static const String _acceptEventStream = 'text/event-stream';
+  static const String _acceptJson = 'application/json';
 
   @override
   Stream<String> streamBatch(AiBatchRequest request) {
@@ -184,18 +199,95 @@ final class ContentGuardAiProvider implements AiVerdictTransport {
     return controller.stream;
   }
 
-  Dio _dio() => Dio(
+  /// Sends one prompt and returns the assistant's raw answer text.
+  ///
+  /// Non-streaming, unlike [streamBatch]: a draft arrives as one JSON array
+  /// which `RuleDraftResult.decode` reads in one shot, and a half-arrived array
+  /// is not a half-usable rule set — it is an unparsable one. Asking for a full
+  /// body also means the failure above an unreadable answer is one `empty`
+  /// code instead of an error buried mid-stream.
+  ///
+  /// The returned text is returned **as-is**: no trimming, no fence stripping,
+  /// no repair. The decoder owns every decision about the answer's shape, and
+  /// a transport that "helpfully" cleaned it would discard the exact evidence
+  /// that makes a model answer recognisably unusable.
+  @override
+  Future<String> draftRules(String prompt) async {
+    // Same reason as [streamBatch]: an unauthenticated request would only
+    // collect a 401 body, so report the real cause without opening a socket.
+    if (_apiKey.isEmpty) {
+      throw const RuleDraftException(
+        RuleDraftException.missingApiKey,
+        retryable: false,
+      );
+    }
+
+    final Response<Object?> response;
+    try {
+      response = await _dio(accept: _acceptJson).post<Object?>(
+        endpoint,
+        data: _draftPayload(prompt),
+      );
+    } on DioException catch (error) {
+      // Only the exception's kind is read. Its message and any response body
+      // would carry the endpoint and model output derived from the user's
+      // preference sentence.
+      throw switch (error.type) {
+        DioExceptionType.connectionTimeout ||
+        DioExceptionType.sendTimeout ||
+        DioExceptionType.receiveTimeout => const RuleDraftException(
+          RuleDraftException.timeout,
+        ),
+        _ => const RuleDraftException(RuleDraftException.network),
+      };
+    } on Object {
+      throw const RuleDraftException(RuleDraftException.network);
+    }
+
+    final int? statusCode = response.statusCode;
+    if (statusCode == null) {
+      // No status on a completed round trip: nothing identifies what answered.
+      throw const RuleDraftException(RuleDraftException.network);
+    }
+    if (statusCode < 200 || statusCode >= 300) {
+      throw RuleDraftException(
+        RuleDraftException.httpStatus(statusCode),
+        // 4xx is a credential or configuration answer: the same prompt with
+        // the same settings fails identically. 5xx is the provider's problem.
+        retryable: statusCode >= 500,
+      );
+    }
+
+    // A provider that answered 200 with an unusable shape is a tool failure,
+    // not a sentence the user wrote: an empty draft is a result the decoder can
+    // carry, but an empty *content* means the model never replied at all.
+    final String content = _extractMessageContent(response.data);
+    if (content.trim().isEmpty) {
+      throw const RuleDraftException(RuleDraftException.empty);
+    }
+    return content;
+  }
+
+  /// The one client both calls share.
+  ///
+  /// Built per request, not cached: a cached client would pin the key it was
+  /// assembled with, so a caller that reuses this provider after the credential
+  /// changes would keep sending the old one. Construction is cheap — a bare
+  /// [Dio] with no adapter work — while the account-scoped request singleton
+  /// stays out of reach on purpose (see the header).
+  Dio _dio({String accept = _acceptEventStream}) => Dio(
     BaseOptions(
       connectTimeout: timeout,
       receiveTimeout: timeout,
       sendTimeout: timeout,
       // Every status is read as a normal response: a 4xx body carries no delta
-      // and must not become a thrown request error.
+      // and must not become a thrown request error, and the draft call needs
+      // the real status to build its `http_<status>` code.
       validateStatus: (_) => true,
       headers: <String, String>{
         'authorization': 'Bearer $_apiKey',
         'content-type': Headers.jsonContentType,
-        'accept': 'text/event-stream',
+        'accept': accept,
       },
     ),
   );
@@ -209,6 +301,20 @@ final class ContentGuardAiProvider implements AiVerdictTransport {
     'messages': <Object?>[
       <String, String>{'role': 'system', 'content': _systemPrompt()},
       <String, String>{'role': 'user', 'content': _userContent(request)},
+    ],
+  };
+
+  /// Payload for one rule draft.
+  ///
+  /// No system message: `RuleDraftPrompt.buildPrompt` already carries the whole
+  /// instruction text, and splitting it across two roles would let a future
+  /// prompt edit leave half the rules outside the block it was written for.
+  Map<String, Object?> _draftPayload(String prompt) => <String, Object?>{
+    'model': model,
+    'stream': false,
+    'temperature': 0,
+    'messages': <Object?>[
+      <String, String>{'role': 'user', 'content': prompt},
     ],
   };
 
@@ -245,6 +351,36 @@ final class ContentGuardAiProvider implements AiVerdictTransport {
       lines.add(jsonEncode(payload));
     }
     return lines.join('\n');
+  }
+
+  /// Pulls `choices[0].message.content` out of one non-streaming body.
+  ///
+  /// Returns an empty string for every shape it cannot read, so the caller has
+  /// exactly one "no content" case to map. The body is never logged here: it is
+  /// model output about the user's own preference sentence. A provider that
+  /// answers with a bare string (some compatible gateways do) yields that
+  /// string, because the decoder — not this method — decides whether it is a
+  /// usable answer.
+  static String _extractMessageContent(Object? body) {
+    final Object? decoded = body is String ? _tryDecode(body) : body;
+    if (decoded is String) return decoded;
+    if (decoded is! Map) return '';
+    final Object? choices = decoded['choices'];
+    if (choices is! List || choices.isEmpty) return '';
+    final Object? first = choices.first;
+    if (first is! Map) return '';
+    final Object? message = first['message'];
+    if (message is! Map) return '';
+    final Object? content = message['content'];
+    return content is String ? content : '';
+  }
+
+  static Object? _tryDecode(String raw) {
+    try {
+      return jsonDecode(raw);
+    } on Object {
+      return raw;
+    }
   }
 
   /// Pulls `choices[0].delta.content` out of one SSE payload object.
