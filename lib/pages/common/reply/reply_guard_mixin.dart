@@ -61,7 +61,9 @@ import 'package:PiliPlus/services/content_guard/operator/ai/ai_reply_filter_oper
 import 'package:PiliPlus/services/content_guard/operator/ai/ai_transport.dart';
 import 'package:PiliPlus/services/content_guard/operator/ai/ai_verdict.dart';
 import 'package:PiliPlus/services/content_guard/owner/content_guard_owner.dart';
+import 'package:PiliPlus/services/content_guard/policy/rule_schema.dart';
 import 'package:PiliPlus/services/content_guard/presenter/presenter.dart';
+import 'package:PiliPlus/services/content_guard/rules/rule_card_repository.dart';
 import 'package:PiliPlus/services/content_guard/source/ai_verdict_source.dart';
 import 'package:PiliPlus/services/content_guard/slice/content_guard_pipeline.dart'
     show PipelineResult;
@@ -96,6 +98,13 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
   bool _guardAiOptIn = false;
   String _guardAiEndpoint = '';
   String _guardAiModel = '';
+  /// Card document fingerprint the live assembly was built from.
+  ///
+  /// A user card is part of the rule set, so editing one has to be able to
+  /// rebuild the assembly. Without this term a saved card would sit in storage
+  /// doing nothing until the page happened to be re-entered, which reads as
+  /// "the feature is broken" rather than as "it applies later".
+  String? _guardCardsRaw;
   ReplyGuardListState<ReplyInfo>? _guardState;
   Worker? _guardWorker;
   AccountScope? _boundAccount;
@@ -306,6 +315,12 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     final aiOptIn = Pref.contentGuardAiEnabled;
     final aiEndpoint = Pref.contentGuardAiEndpoint;
     final aiModel = Pref.contentGuardAiModel;
+    // Read here so it can take part in the reuse decision below. Cheap by
+    // design: this is the stored string, not a decode of the card list.
+    final cardsRaw = RuleCardRepository(
+      store: HiveKeyValueStore(guardBox),
+      account: account,
+    ).rawDocument();
     // Same account, live lease AND unchanged settings: keep the assembly and its
     // durable state. Comparing the settings is not optional — the threshold and
     // window decide whether a card may render at all, and the filter revision
@@ -326,7 +341,8 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
         _guardAiEnabled == aiEnabled &&
         _guardAiOptIn == aiOptIn &&
         _guardAiEndpoint == aiEndpoint &&
-        _guardAiModel == aiModel) {
+        _guardAiModel == aiModel &&
+        _guardCardsRaw == cardsRaw) {
       return true;
     }
     final source = StaticReplySource(
@@ -336,6 +352,19 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
       lookup: (content) => _guardSnapshots[content.contentId],
     );
     final ContentGuardLease? lease;
+    // Cards are read HERE, into the rule set the owner freezes for the life of
+    // the lease, so a verdict already computed under the old set is never
+    // reinterpreted. Their *content* is part of the reuse decision above, so a
+    // card saved or edited takes effect on the next refresh rather than
+    // mid-list: the refresh compares the document and rebuilds when it moved.
+    //
+    // An unreadable document contributes nothing, exactly as an empty one does;
+    // the static rules above are always present, so `rules` stays non-empty and
+    // the owner's hard requirement holds either way.
+    final userCards = RuleCardRepository(
+      store: HiveKeyValueStore.fromAccessor(() => GStorage.contentGuard!),
+      account: account,
+    ).read().cards;
     try {
       lease = await owner.rebuild(
         ContentGuardOwnerConfig(
@@ -350,6 +379,15 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
             // would be read by nothing and every verdict would recompute the
             // static presentation and be dropped as an unchanged row.
             if (aiEnabled) ...const AiVerdictSource().createRules(),
+            // Last, so a user card can never reorder the built-in rules above:
+            // their relative order decides which one wins a tie. The schema
+            // version comes from RuleSchema, never a literal, because this rule
+            // is decoded by the rest of the policy layer.
+            ...userCards.map(
+              (card) => card.toRuleDefinition(
+                schemaVersion: RuleSchema.currentSchemaVersion,
+              ),
+            ),
           ],
           featureEnabled: Pref.contentGuardEnabled,
           suggestionsEnabled: Pref.contentGuardSuggestionsEnabled,
@@ -381,6 +419,7 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     _guardAiOptIn = aiOptIn;
     _guardAiEndpoint = aiEndpoint;
     _guardAiModel = aiModel;
+    _guardCardsRaw = cardsRaw;
     // A rebuild here means another account or another list revision: the batch
     // in flight judged rows of the previous one.
     _cancelAiSubscription();
@@ -417,6 +456,7 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     _guardAiOptIn = false;
     _guardAiEndpoint = '';
     _guardAiModel = '';
+    _guardCardsRaw = null;
     _guardSnapshots.clear();
     _guardOrderKeys = <String, String>{};
     _guardAiScheduledVersions.clear();
