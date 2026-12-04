@@ -4,11 +4,16 @@ import 'package:PiliPlus/pages/common/reply/reply_guard_feedback.dart';
 import 'package:PiliPlus/pages/setting/pages/content_guard_rules.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_card.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_card_repository.dart';
+import 'package:PiliPlus/services/content_guard/rules/rule_draft_transport.dart';
+import 'package:PiliPlus/services/content_guard/storage/ai_credentials.dart';
 import 'package:PiliPlus/services/content_guard/storage/content_guard_storage_keys.dart';
 import 'package:PiliPlus/services/content_guard/storage/key_value_store.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -32,7 +37,11 @@ const String _footerHint = '保存后需刷新评论列表才生效；判定在�
 
 /// 一个普通的 MaterialApp：页面本身不依赖 GetX（确认框用的是 Navigator.pop），
 /// 所以宿主也不需要 GetMaterialApp。
-Widget _host(Widget child) => MaterialApp(home: child);
+///
+/// 挂上 FlutterSmartDialog 的 builder：未配置 AI 时页面用 toast 说明该去哪儿填，
+/// 没有这个 builder 那条提示就只会是一段没人接的调用。
+Widget _host(Widget child) =>
+    MaterialApp(builder: FlutterSmartDialog.init(), home: child);
 
 /// 默认 800x600 里几行列表 + AppBar + 底部说明放得下，但显式钉住更稳：
 /// 逻辑尺寸 = physicalSize / dpr，只改前者会有宿主机差异。
@@ -64,6 +73,9 @@ Future<void> _flushShort(WidgetTester tester) async {
 }
 
 /// 走完可能残留的计时器与动画，避免拆树时因为残留 timer 失败。
+///
+/// 末尾的 5 秒既走完对话框的退场动画，也越过提示自己的 2 秒显示时长：提示的
+/// 计时器在点击回调里创建，因此跑在假时钟上，推这一段就会到点。
 Future<void> _flushRealAsync(WidgetTester tester) async {
   await _flushShort(tester);
   await tester.pump(const Duration(seconds: 5));
@@ -105,8 +117,51 @@ Future<void> _pumpPage(WidgetTester tester) async {
   await tester.pump();
 }
 
-RuleCard _keyword(String id, String value) =>
-    RuleCard(id: id, kind: RuleCardKind.keyword, value: value, action: RuleCardAction.collapse);
+/// 生成候选用的桩传输：测试里不联网，也不读设置里的端点与密钥。
+///
+/// 只替换这一条通道：页面其余部分（仓库、box、账号 scope）仍然是真实对象，
+/// 因为「候选有没有真的写进那个 box」正是要验的东西。
+final class _StubDraftTransport implements RuleDraftTransport {
+  _StubDraftTransport({required this.raw, this.error});
+
+  /// 原样交给解码器的应答文本（页面自己调 `RuleDraftResult.decode`）。
+  final String raw;
+
+  /// 非空时直接抛出去，模拟传输失败。
+  final RuleDraftException? error;
+
+  /// 调用次数：用来证明出错之后仍然能再发一次。
+  int calls = 0;
+
+  @override
+  Future<String> draftRules(String prompt) async {
+    calls++;
+    final failure = error;
+    if (failure != null) throw failure;
+    return raw;
+  }
+}
+
+/// 两条候选 + 一条无法识别的应答：摘要里两个数字都要出现。
+const String _twoCandidateAnswer =
+    '[{"kind":"keyword","value":"剧透","action":"collapse",'
+    '"rationale":"剧透影响观看体验"},'
+    '{"kind":"keyword","value":"引战","action":"hide"},'
+    '{"kind":"nonsense","value":"x","action":"collapse"}]';
+
+Future<void> _pumpDraftPage(
+  WidgetTester tester,
+  RuleDraftTransport transport,
+) => tester.pumpWidget(
+  _host(ContentGuardRulesPage(draftTransport: transport)),
+);
+
+RuleCard _keyword(String id, String value) => RuleCard(
+  id: id,
+  kind: RuleCardKind.keyword,
+  value: value,
+  action: RuleCardAction.collapse,
+);
 
 Switch _rowSwitch(WidgetTester tester, String id) => tester.widget<Switch>(
   find.byKey(ValueKey<String>('contentGuardRulesSwitch-$id')),
@@ -322,7 +377,9 @@ void main() {
     await _settleTimers(tester);
   });
 
-  testWidgets('corrupt_document_shows_a_warning_not_an_empty_list', (tester) async {
+  testWidgets('corrupt_document_shows_a_warning_not_an_empty_list', (
+    tester,
+  ) async {
     _useTallSurface(tester);
     await resetCards(tester);
     await _corruptStorage(tester);
@@ -354,7 +411,10 @@ void main() {
       isNull,
     );
     expect(find.byKey(const Key('contentGuardRulesClear')), findsNothing);
-    expect(find.byKey(const Key('contentGuardRulesDelete-card.1')), findsNothing);
+    expect(
+      find.byKey(const Key('contentGuardRulesDelete-card.1')),
+      findsNothing,
+    );
     // clear() 是唯一的例外，它删的是键本身。
     expect(
       tester
@@ -402,6 +462,313 @@ void main() {
       GStorage.contentGuard = savedBox;
       await _settleTimers(tester);
     }
+  });
+
+  /// 干净的门禁状态：三项设置键与密钥都清空，等于「用户从没配过 AI」。
+  Future<void> resetAi(WidgetTester tester) => _real(tester, () async {
+    await GStorage.setting.delete(SettingBoxKey.contentGuardAiEnabled);
+    await GStorage.setting.delete(SettingBoxKey.contentGuardAiEndpoint);
+    await GStorage.setting.delete(SettingBoxKey.contentGuardAiModel);
+    final box = GStorage.contentGuard;
+    if (box != null) {
+      await AiCredentials.clear(HiveKeyValueStore(box));
+    }
+  });
+
+  test('draft_transport_is_null_without_ai_settings', () async {
+    // 纯门禁：不需要页面。与 `_buildAiTransport()` 的五项一一对应地验一遍，
+    // 每一项单独缺失都必须给出 null —— 门禁少读一项，页面就会拿半套配置发请求。
+    final box = GStorage.contentGuard;
+    final store = box == null ? null : HiveKeyValueStore(box);
+
+    Future<void> setAll() async {
+      await GStorage.setting.put(SettingBoxKey.contentGuardAiEnabled, true);
+      await GStorage.setting.put(
+        SettingBoxKey.contentGuardAiEndpoint,
+        'https://example.invalid/v1/chat/completions',
+      );
+      await GStorage.setting.put(
+        SettingBoxKey.contentGuardAiModel,
+        'stub-model',
+      );
+      if (store != null) await AiCredentials.write(store, 'stub-key');
+    }
+
+    Future<void> clearAll() async {
+      await GStorage.setting.delete(SettingBoxKey.contentGuardAiEnabled);
+      await GStorage.setting.delete(SettingBoxKey.contentGuardAiEndpoint);
+      await GStorage.setting.delete(SettingBoxKey.contentGuardAiModel);
+      if (store != null) await AiCredentials.clear(store);
+    }
+
+    try {
+      // 起点：用户从没配过，五项全空。
+      await clearAll();
+      expect(Pref.contentGuardAiEnabled, isFalse);
+      expect(contentGuardRuleDraftTransport(), isNull);
+
+      // 齐备时才有传输。
+      await setAll();
+      expect(contentGuardRuleDraftTransport(), isNotNull);
+
+      // 开关关掉。
+      await GStorage.setting.put(SettingBoxKey.contentGuardAiEnabled, false);
+      expect(contentGuardRuleDraftTransport(), isNull);
+      await GStorage.setting.put(SettingBoxKey.contentGuardAiEnabled, true);
+
+      // 端点空。
+      await GStorage.setting.put(SettingBoxKey.contentGuardAiEndpoint, '');
+      expect(contentGuardRuleDraftTransport(), isNull);
+      await GStorage.setting.put(
+        SettingBoxKey.contentGuardAiEndpoint,
+        'https://example.invalid/v1/chat/completions',
+      );
+
+      // 模型空。
+      await GStorage.setting.put(SettingBoxKey.contentGuardAiModel, '');
+      expect(contentGuardRuleDraftTransport(), isNull);
+      await GStorage.setting.put(
+        SettingBoxKey.contentGuardAiModel,
+        'stub-model',
+      );
+
+      // 密钥空。
+      if (store != null) {
+        await AiCredentials.write(store, '   ');
+        expect(contentGuardRuleDraftTransport(), isNull);
+      }
+    } finally {
+      await clearAll();
+    }
+  });
+
+  testWidgets('draft_button_prompts_configuration_when_unconfigured', (
+    tester,
+  ) async {
+    _useTallSurface(tester);
+    await resetCards(tester);
+    await resetAi(tester);
+
+    // 不注入传输：页面走真实门禁，此刻五项里没有一项齐备。
+    await tester.pumpWidget(_host(const ContentGuardRulesPage()));
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('contentGuardRulesDraft')));
+    await tester.pump();
+    // 提示的入场动画走完（默认 200ms）。
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 关键：没有打开输入框，而是直接指路。
+    expect(find.byKey(const Key('contentGuardRulesDraftInput')), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(
+      find.text('请先在「AI 判定服务配置」里填写端点、模型与 Key'),
+      findsOneWidget,
+    );
+
+    // 提示按时消失：把它自己的显示计时器与退场动画走完，残留 timer 也会让
+    // 用例在拆树时失败，这一条同时把两件事一起验了。
+    await _flushRealAsync(tester);
+    expect(
+      find.text('请先在「AI 判定服务配置」里填写端点、模型与 Key'),
+      findsNothing,
+    );
+    await _settleTimers(tester);
+  });
+
+  /// 注入桩传输并渲染页面，返回它供调用方断言调用次数。
+  Future<_StubDraftTransport> runDraft(
+    WidgetTester tester, {
+    required String raw,
+    RuleDraftException? error,
+  }) async {
+    final transport = _StubDraftTransport(raw: raw, error: error);
+    await _pumpDraftPage(tester, transport);
+    await tester.pump();
+    return transport;
+  }
+
+  Future<void> generate(WidgetTester tester, String preference) async {
+    await tester.tap(find.byKey(const Key('contentGuardRulesDraft')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(
+      find.byKey(const Key('contentGuardRulesDraftInput')),
+      preference,
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('contentGuardRulesDraftGenerate')));
+    await _flushShort(tester);
+  }
+
+  testWidgets('draft_shows_candidates_and_accepts_selected', (tester) async {
+    _useTallSurface(tester);
+    await resetCards(tester);
+    await resetAi(tester);
+
+    await runDraft(tester, raw: _twoCandidateAnswer);
+    await generate(tester, '不想看剧透和引战的评论');
+
+    // 摘要里两个数字都在：2 条识别出来，1 条识别不了。
+    expect(
+      find.textContaining('识别出 2 条候选'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('无法识别'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('contentGuardRulesCandidate-0')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('contentGuardRulesCandidate-1')),
+      findsOneWidget,
+    );
+
+    // 默认全选，所以按钮上写的是 2 条。
+    expect(find.text('采纳选中的 2 条'), findsOneWidget);
+
+    // 取消第一条之后只剩一条，id 也互不相同。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('contentGuardRulesCandidate-0')),
+    );
+    await tester.pump();
+    expect(find.text('采纳选中的 1 条'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('contentGuardRulesAccept')));
+    await _flushRealAsync(tester);
+
+    final stored = _repo().read();
+    expect(stored.cards, hasLength(1));
+    expect(stored.cards.single.value, '引战');
+    expect(stored.cards.single.enabled, isTrue);
+    expect(find.text('关键词 引战'), findsOneWidget);
+
+    await _settleTimers(tester);
+  });
+
+  testWidgets('accepted_cards_get_distinct_ids', (tester) async {
+    _useTallSurface(tester);
+    await resetCards(tester);
+    await resetAi(tester);
+
+    await runDraft(tester, raw: _twoCandidateAnswer);
+    await generate(tester, '不想看剧透和引战的评论');
+
+    await tester.tap(find.byKey(const Key('contentGuardRulesAccept')));
+    await _flushRealAsync(tester);
+
+    final stored = _repo().read().cards;
+    expect(stored, hasLength(2));
+    // 同一批里两张卡片必须拿到不同的 id：upsert 按 id 覆盖，同 id 会互相顶掉。
+    expect(stored.map((card) => card.id).toSet(), hasLength(2));
+    for (final card in stored) {
+      expect(card.id, matches(RegExp(r'^card\.\d+$')));
+      expect(card.enabled, isTrue);
+    }
+    // label 取 rationale（第二条没有 rationale，不作备注）。
+    expect(
+      stored.firstWhere((card) => card.value == '剧透').label,
+      '剧透影响观看体验',
+    );
+    expect(stored.firstWhere((card) => card.value == '引战').label, isNull);
+
+    await _settleTimers(tester);
+  });
+
+  testWidgets('empty_candidates_offer_no_accept', (tester) async {
+    _useTallSurface(tester);
+    await resetCards(tester);
+    await resetAi(tester);
+
+    await runDraft(tester, raw: '[]');
+    await generate(tester, '不想看没意思的评论');
+
+    expect(find.text('没能从这句话里归纳出规则'), findsOneWidget);
+    // 没有候选就没有可采纳的东西：采纳按钮整个不出现。
+    expect(find.byKey(const Key('contentGuardRulesAccept')), findsNothing);
+    expect(find.text('关闭'), findsOneWidget);
+
+    await tester.tap(find.text('关闭'));
+    await _flushShort(tester);
+    expect(_repo().read().cards, isEmpty);
+
+    await _settleTimers(tester);
+  });
+
+  testWidgets('missing_key_error_offers_no_retry', (tester) async {
+    _useTallSurface(tester);
+    await resetCards(tester);
+    await resetAi(tester);
+
+    // missing_api_key 是不可重试的：同一个空密钥必然同样失败。
+    await runDraft(
+      tester,
+      raw: '[]',
+      error: const RuleDraftException(
+        RuleDraftException.missingApiKey,
+        retryable: false,
+      ),
+    );
+    await generate(tester, '不想看剧透');
+
+    expect(find.text('未配置 API Key'), findsOneWidget);
+    expect(
+      find.byKey(const Key('contentGuardRulesDraftError')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('contentGuardRulesDraftRetry')), findsNothing);
+    // 输入框还在，用户可以改一句话再来一次。
+    expect(
+      find.byKey(const Key('contentGuardRulesDraftInput')),
+      findsOneWidget,
+    );
+
+    await _settleTimers(tester);
+  });
+
+  testWidgets('timeout_error_offers_retry', (tester) async {
+    _useTallSurface(tester);
+    await resetCards(tester);
+    await resetAi(tester);
+
+    // timeout 默认 retryable：同一个请求换个时机可能就过去了。
+    final transport = await runDraft(
+      tester,
+      raw: '[]',
+      error: const RuleDraftException(RuleDraftException.timeout),
+    );
+    await generate(tester, '不想看剧透');
+
+    expect(find.text('请求超时'), findsOneWidget);
+    final retry = find.byKey(const Key('contentGuardRulesDraftRetry'));
+    expect(retry, findsOneWidget);
+
+    // 重试真的是再发一次，而不是复用上次的结果。
+    await tester.tap(retry);
+    await _flushShort(tester);
+    expect(transport.calls, 2);
+    expect(find.text('请求超时'), findsOneWidget);
+
+    await _settleTimers(tester);
+  });
+
+  testWidgets('draft_button_disabled_when_corrupt', (tester) async {
+    _useTallSurface(tester);
+    await resetCards(tester);
+    await resetAi(tester);
+    await _corruptStorage(tester);
+
+    await _pumpPage(tester);
+
+    // 采纳走的也是 upsert，corrupt 下仓库会拒：入口不给按，与「添加」同一道门禁。
+    expect(
+      tester
+          .widget<IconButton>(find.byKey(const Key('contentGuardRulesDraft')))
+          .onPressed,
+      isNull,
+    );
+
+    await _settleTimers(tester);
   });
 
   // 纯逻辑：不需要页面，也不需要 box。

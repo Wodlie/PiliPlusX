@@ -2,7 +2,10 @@ import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/pages/common/reply/reply_guard_feedback.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_card.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_card_repository.dart';
+import 'package:PiliPlus/services/content_guard/rules/rule_draft.dart';
+import 'package:PiliPlus/services/content_guard/rules/rule_draft_transport.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 规则卡片页：建、改、启停、删、清空用户自己写的关键词与作者规则。
@@ -17,8 +20,19 @@ import 'package:material_ui/material_ui.dart';
 ///   它删的是键本身，正是「清空并重新开始」要的那个动作。
 /// * 每次写完都重新 `read()`，页面不留本地卡片列表。写入可能被拒（corrupt、
 ///   超上限），留一份副本就会把存储里不存在的列表显示给用户。
+/// * 「用一句话生成候选」不落任何东西：模型说的只是一份候选，先摆在对话框里
+///   让用户逐条勾选，勾中的才走 `upsert`。模型自己写的规则若直接入库，用户就
+///   会在评论消失之后才知道有这条规则。
 class ContentGuardRulesPage extends StatefulWidget {
-  const ContentGuardRulesPage({super.key});
+  const ContentGuardRulesPage({super.key, this.draftTransport});
+
+  /// 生成候选用的传输。[null] 时按设置现取（见
+  /// [contentGuardRuleDraftTransport]）。
+  ///
+  /// 留一个注入口是为了让 widget 测试不必联网：真实传输会带着端点与密钥发请求，
+  /// 桩传输把这一步换成一段固定的应答文本。只在这一条通道上开口，而不是给
+  /// 存储或仓库加注入口——那些是页面本来就该读的真实对象。
+  final RuleDraftTransport? draftTransport;
 
   @override
   State<ContentGuardRulesPage> createState() => _ContentGuardRulesPageState();
@@ -77,6 +91,27 @@ String _actionLabel(RuleCardAction action) => switch (action) {
   RuleCardAction.collapse => '折叠',
   RuleCardAction.hide => '隐藏',
 };
+
+/// 把 [RuleDraftException.code] 翻成一句用户能照做的话。
+///
+/// 只认稳定 code，从不拼接远端给出的文本：Dio 的 message 里带端点与状态行，
+/// 响应体里带模型对用户原话的复述。`http_<status>` 一族把数字取出来单独说，
+/// 其余未知 code 原样显示——它比一句含糊的「生成失败」更能指出该改哪。
+String _draftErrorText(RuleDraftException error) {
+  final String code = error.code;
+  if (code.startsWith(_httpCodePrefix)) {
+    return '服务返回 ${code.substring(_httpCodePrefix.length)}';
+  }
+  return switch (code) {
+    RuleDraftException.missingApiKey => '未配置 API Key',
+    RuleDraftException.timeout => '请求超时',
+    RuleDraftException.network => '网络错误',
+    RuleDraftException.empty => '服务返回了空内容',
+    _ => code,
+  };
+}
+
+const String _httpCodePrefix = 'http_';
 
 class _ContentGuardRulesPageState extends State<ContentGuardRulesPage> {
   /// 一次解析即可：仓库是 box 上的薄壳，每次重建都重新抓一遍账号 scope 没有收益。
@@ -183,6 +218,292 @@ class _ContentGuardRulesPageState extends State<ContentGuardRulesPage> {
     }
     await repository.clear();
     _reload();
+  }
+
+  /// [RuleCard.label] 的上限（60 字）比候选的 rationale 上限（80 字）小。
+  ///
+  /// 原样透传会让 [RuleCard] 的构造在采纳那一刻抛 [ArgumentError]，把一次已经
+  /// 成功的生成变成崩溃。按 rune 截断而不是按 UTF-16 下标，否则会切出半个代理对。
+  String? _labelOf(String? rationale) {
+    if (rationale == null) return null;
+    if (rationale.runes.length <= RuleCard.maxLabelRunes) return rationale;
+    final StringBuffer buffer = StringBuffer();
+    var written = 0;
+    for (final int rune in rationale.runes) {
+      if (written >= RuleCard.maxLabelRunes) break;
+      buffer.writeCharCode(rune);
+      written++;
+    }
+    return buffer.toString();
+  }
+
+  /// 「用一句话生成候选」的整条流程。
+  ///
+  /// 输入与候选在同一个对话框里换页，而不是先关输入框再开候选框：生成失败时
+  /// 用户要能就着那句话改一个词再试，换一个对话框就得重敲一遍，而且中间那一
+  /// 帧页面上什么也没有，看起来像什么都没发生。
+  ///
+  /// 候选全程只活在对话框里，采纳之前不写仓库：一条由模型推测出来的规则若直接
+  /// 入库，用户会在评论忽然消失之后才发现有这条规则，而那时没有任何地方解释它
+  /// 是从哪来的。
+  Future<void> _openDraft() async {
+    final repository = _repository;
+    if (repository == null || !_canAdd) {
+      return;
+    }
+    final transport = widget.draftTransport ?? contentGuardRuleDraftTransport();
+    if (transport == null) {
+      // 没有端点/模型/密钥就没有可以发出去的东西：直接说清楚该去哪儿填，
+      // 而不是先摆一个输入框，再让用户敲完才在提交时撞上 missing_api_key。
+      SmartDialog.showToast('请先在「AI 判定服务配置」里填写端点、模型与 Key');
+      return;
+    }
+    final inputController = TextEditingController();
+    var generating = false;
+    // 不可重试的错误没有「重试」：同一个请求带着同一份设置必然同样失败。
+    var retryable = true;
+    String? errorText;
+    RuleDraftResult? result;
+    final selected = <int>{};
+
+    final accepted = await showDialog<List<RuleDraftCandidate>>(
+      context: context,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return StatefulBuilder(
+          builder: (ctx, setLocal) {
+            Future<void> generate() async {
+              if (generating) return;
+              final preference = inputController.text.trim();
+              if (preference.isEmpty) return;
+              setLocal(() {
+                generating = true;
+                errorText = null;
+              });
+              final existing = repository.read().cards;
+              final prompt = RuleDraftPrompt.buildPrompt(
+                preference: preference,
+                existing: existing,
+              );
+              try {
+                // 提示词、回答与候选都不进日志：三者都含用户自己写的那句话。
+                final raw = await transport.draftRules(prompt);
+                final decoded = RuleDraftResult.decode(raw, existing: existing);
+                if (!ctx.mounted) return;
+                setLocal(() {
+                  generating = false;
+                  retryable = true;
+                  result = decoded;
+                  // 默认全选：候选来自用户刚写的那句话，逐条取消比逐条勾选
+                  // 更接近「这些都是我要的，除了这一条」。
+                  selected
+                    ..clear()
+                    ..addAll(
+                      List<int>.generate(
+                        decoded.candidates.length,
+                        (index) => index,
+                      ),
+                    );
+                });
+              } on RuleDraftException catch (error) {
+                if (!ctx.mounted) return;
+                setLocal(() {
+                  generating = false;
+                  errorText = _draftErrorText(error);
+                  retryable = error.retryable;
+                });
+              } on Object {
+                // 契约上传输只抛 [RuleDraftException]；真漏出一种别的异常时，
+                // 也不能让它冒到页面之外变成一次没有解释的崩溃。
+                if (!ctx.mounted) return;
+                setLocal(() {
+                  generating = false;
+                  errorText = '生成失败';
+                  retryable = true;
+                });
+              }
+            }
+
+            // 外层变量被两个闭包共用，dart 不会对它们做非空提升；先拷成 final
+            // 局部量，下面才拿得到非空类型。
+            final draft = result;
+            final String? message = errorText;
+            return AlertDialog(
+              constraints: Style.dialogFixedConstraints,
+              title: Text(draft == null ? '用一句话生成候选' : '候选规则'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (draft == null) ...[
+                      TextField(
+                        key: const Key('contentGuardRulesDraftInput'),
+                        controller: inputController,
+                        minLines: 2,
+                        maxLines: 4,
+                        enabled: !generating,
+                        decoration: const InputDecoration(
+                          labelText: '你不想看到什么',
+                          border: OutlineInputBorder(),
+                          hintText: '例如：不想看剧透和引战的评论',
+                        ),
+                      ),
+                      if (message != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          message,
+                          key: const Key('contentGuardRulesDraftError'),
+                          style: TextStyle(color: theme.colorScheme.error),
+                        ),
+                      ],
+                    ] else ...[
+                      Text(
+                        draft.rejectedCount > 0
+                            ? '识别出 ${draft.candidates.length} 条候选，'
+                                  '${draft.rejectedCount} 条无法识别已跳过'
+                            : '识别出 ${draft.candidates.length} 条候选',
+                        style: theme.textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 8),
+                      if (draft.candidates.isEmpty)
+                        Text(
+                          '没能从这句话里归纳出规则',
+                          style: TextStyle(color: theme.colorScheme.outline),
+                        )
+                      else
+                        for (
+                          var index = 0;
+                          index < draft.candidates.length;
+                          index++
+                        )
+                          CheckboxListTile(
+                            key: ValueKey<String>(
+                              'contentGuardRulesCandidate-$index',
+                            ),
+                            dense: true,
+                            value: selected.contains(index),
+                            onChanged: (value) => setLocal(() {
+                              if (value == true) {
+                                selected.add(index);
+                              } else {
+                                selected.remove(index);
+                              }
+                            }),
+                            title: Text(
+                              '${_kindLabel(draft.candidates[index].kind)} '
+                              '${draft.candidates[index].value}',
+                            ),
+                            subtitle: Text(
+                              _describeCandidate(draft.candidates[index]),
+                            ),
+                          ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: draft == null
+                  ? [
+                      TextButton(
+                        onPressed: generating ? null : () => Navigator.pop(ctx),
+                        child: Text(
+                          '取消',
+                          style: TextStyle(color: theme.colorScheme.outline),
+                        ),
+                      ),
+                      // 不可重试的错误不给「重试」：同一个请求带着同一份设置必然
+                      // 同样失败，摆一个必然失败的按钮只会让用户以为是自己没点对。
+                      if (message != null && retryable)
+                        TextButton(
+                          key: const Key('contentGuardRulesDraftRetry'),
+                          onPressed: generate,
+                          child: const Text('重试'),
+                        ),
+                      TextButton(
+                        key: const Key('contentGuardRulesDraftGenerate'),
+                        // generating 期间按钮连回调都不挂：这是「不允许重复提交」
+                        // 唯一不需要靠额外状态位维持的写法。
+                        onPressed: generating ? null : generate,
+                        child: generating
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('生成'),
+                      ),
+                    ]
+                  : [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: Text(
+                          '关闭',
+                          style: TextStyle(color: theme.colorScheme.outline),
+                        ),
+                      ),
+                      if (draft.candidates.isNotEmpty)
+                        TextButton(
+                          key: const Key('contentGuardRulesAccept'),
+                          onPressed: selected.isEmpty
+                              ? null
+                              : () {
+                                  final picked = selected.toList()..sort();
+                                  Navigator.pop(ctx, <RuleDraftCandidate>[
+                                    for (final index in picked)
+                                      draft.candidates[index],
+                                  ]);
+                                },
+                          child: Text('采纳选中的 ${selected.length} 条'),
+                        ),
+                    ],
+            );
+          },
+        );
+      },
+    );
+    inputController.dispose();
+    if (accepted == null || accepted.isEmpty) {
+      return;
+    }
+    // 同一批里每张卡片的 id 必须互不相同：upsert 按 id 覆盖，两张同 id 的卡片
+    // 会互相顶掉，用户勾了 3 条却只剩 2 条。所以每采纳一条就把它也放进已用集合
+    // （cards），下一条的 id 从这上面继续往后算。
+    final cards = repository.read().cards.toList();
+    var skipped = 0;
+    for (final candidate in accepted) {
+      // 到上限时 write 会抛 ArgumentError。截断而不是让异常冒出去，但截断掉的
+      // 是用户刚刚勾中的一条，所以必须说出来：静默少写一张卡片，用户只会以为
+      // 自己没勾上。
+      if (cards.length >= RuleCard.maxCards) {
+        skipped++;
+        continue;
+      }
+      final card = RuleCard(
+        id: nextCardId(cards),
+        // 用户刚刚逐条确认过的候选，采纳一律按启用写入。
+        enabled: true,
+        kind: candidate.kind,
+        value: candidate.value,
+        action: candidate.action,
+        label: _labelOf(candidate.rationale),
+      );
+      await repository.upsert(card);
+      cards.add(card);
+    }
+    if (skipped > 0) {
+      SmartDialog.showToast('已达 ${RuleCard.maxCards} 条上限，$skipped 条未采纳');
+    }
+    _reload();
+  }
+
+  /// 候选的副标题：动作 + 可选理由，与列表行的 [_describe] 同一副口径。
+  String _describeCandidate(RuleDraftCandidate candidate) {
+    final rationale = candidate.rationale;
+    return rationale == null
+        ? _actionLabel(candidate.action)
+        : '${_actionLabel(candidate.action)} · $rationale';
   }
 
   Future<void> _openForm({RuleCard? existing}) async {
@@ -293,8 +614,7 @@ class _ContentGuardRulesPageState extends State<ContentGuardRulesPage> {
                       decoration: InputDecoration(
                         labelText: '备注（可选）',
                         border: const OutlineInputBorder(),
-                        helperText:
-                            '最多 ${RuleCard.maxLabelRunes} 字，只用于显示',
+                        helperText: '最多 ${RuleCard.maxLabelRunes} 字，只用于显示',
                         errorText:
                             labelController.text.trim().runes.length >
                                 RuleCard.maxLabelRunes
@@ -506,6 +826,13 @@ class _ContentGuardRulesPageState extends State<ContentGuardRulesPage> {
               icon: const Icon(Icons.add),
               tooltip: '添加规则卡片',
               onPressed: _canAdd ? () => _openForm() : null,
+            ),
+            // 与「添加」同一道门禁：采纳走的也是 upsert，corrupt 下仓库会拒。
+            IconButton(
+              key: const Key('contentGuardRulesDraft'),
+              icon: const Icon(Icons.auto_fix_high),
+              tooltip: '用一句话生成候选',
+              onPressed: _canAdd ? () => _openDraft() : null,
             ),
             // corrupt 时「清空」不在 AppBar 里：恢复入口是正文里的
             // 「清空并重新开始」，那里才是用户会去找的地方。

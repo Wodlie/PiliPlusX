@@ -11,15 +11,19 @@
 /// session an old account's scope.
 library;
 
+import 'package:PiliPlus/http/content_guard_ai_provider.dart';
 import 'package:PiliPlus/services/content_guard/feedback/feedback_recorder.dart';
 import 'package:PiliPlus/services/content_guard/feedback/profile_repository.dart';
 import 'package:PiliPlus/services/content_guard/feedback/reply_feedback_sink.dart';
 import 'package:PiliPlus/services/content_guard/model/account_scope.dart';
 import 'package:PiliPlus/services/content_guard/model/account_scope_adapter.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_card_repository.dart';
+import 'package:PiliPlus/services/content_guard/rules/rule_draft_transport.dart';
+import 'package:PiliPlus/services/content_guard/storage/ai_credentials.dart';
 import 'package:PiliPlus/services/content_guard/storage/key_value_store.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 
 /// Feedback recorder of [account], or null when nothing may be written.
 ///
@@ -65,6 +69,37 @@ RuleCardRepository? contentGuardRuleCardRepository(Account account) {
     return null;
   }
   return RuleCardRepository(store: store, account: scope);
+}
+
+/// Rule-draft transport for the settings page's "generate from one sentence"
+/// flow, or null when the AI endpoint is not configured.
+///
+/// The five gates are the same ones `_buildAiTransport()` in
+/// `pages/video/reply/controller.dart` applies: the feature switch, a non-empty
+/// endpoint, a non-empty model, an open guard box, and a non-empty key. They are
+/// duplicated rather than shared on purpose — the reply controller answers a
+/// question about a comment list, this one about a one-shot settings action, and
+/// a single getter serving both would have to be cached for one caller and not
+/// the other.
+///
+/// **No instance cache here, unlike the reply controller.** That controller
+/// rebuilds its provider on every list sync, so caching saves real work; this
+/// page builds at most one transport per button press, and a cached instance
+/// would pin the credentials it was assembled with. A user who fixes their key
+/// in another tab must not have to restart the page for the next click to use
+/// it.
+RuleDraftTransport? contentGuardRuleDraftTransport() {
+  if (!Pref.contentGuardAiEnabled) return null;
+  final endpoint = Pref.contentGuardAiEndpoint;
+  final model = Pref.contentGuardAiModel;
+  if (endpoint.isEmpty || model.isEmpty) return null;
+  final store = _storeOfGuard();
+  if (store == null) return null;
+  // The key lives in the dedicated ContentGuard box, not in `Pref`: that box is
+  // outside `exportAllSettings`, so a WebDAV backup cannot carry it off the device.
+  final key = AiCredentials.read(store);
+  if (key == null || key.isEmpty) return null;
+  return ContentGuardAiProvider(endpoint: endpoint, apiKey: key, model: model);
 }
 
 /// Tap-driven writer that records a like or a dislike, and nothing wider.
