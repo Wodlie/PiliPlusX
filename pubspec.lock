@@ -140,15 +140,6 @@ packages:
       url: "https://github.com/bggRGjQaUbCoE/audio_session.git"
     source: git
     version: "0.2.4"
-  auto_orientation:
-    dependency: "direct main"
-    description:
-      path: "."
-      ref: master
-      resolved-ref: "2370d5a52ded842fe6878b747b1822573304b645"
-      url: "https://github.com/bggRGjQaUbCoE/auto_orientation.git"
-    source: git
-    version: "2.3.1"
   battery_plus:
     dependency: "direct main"
     description:
