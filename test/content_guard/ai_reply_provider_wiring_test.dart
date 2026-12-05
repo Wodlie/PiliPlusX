@@ -207,27 +207,57 @@ void main() {
   });
 
   test('the_declaration_is_part_of_the_transport_cache_key', () async {
-    // Same endpoint, same model, same (absent) key: only the declaration
-    // differs, so an instance reused across the switch would be one built for
-    // the other credential strategy.
-    await _writeKey('');
+    // Same endpoint, same model, same key: only the declaration differs, so the
+    // failure this case is about is an instance built under the other credential
+    // strategy being handed back as if it carried the current one.
+    //
+    // The key has to be present for that switch to be observable at all. With an
+    // empty key the gate closes the moment the declaration is off
+    // (contentGuardAiCredentialReady('', allowNoKey: false) is false, so no
+    // provider is ever built), which leaves allowNoKey a constant *true* on every
+    // path that reaches the cache: the component could never differ, and a cache
+    // key without it would be indistinguishable from one with it. A real key keeps
+    // the gate open both ways, so both strategies build and the declaration is
+    // readable on whichever instance comes back.
     final controller = _bind('cache-key');
 
+    // The invariant of the case: whatever the cache answers, the declaration the
+    // provider carries is the one the settings hold right now - never the one it
+    // was first built under.
+    ContentGuardAiProvider expectCurrentDeclaration(String reason) {
+      final transport = controller.aiVerdictTransport;
+      expect(transport, isNotNull, reason: reason);
+      final provider = transport! as ContentGuardAiProvider;
+      expect(
+        provider.allowNoKey,
+        Pref.contentGuardAiAllowNoKey,
+        reason: '$reason: the returned provider declares a stale strategy',
+      );
+      return provider;
+    }
+
     await _setAiSettings(allowNoKey: true);
-    final first = controller.aiVerdictTransport;
-    expect(first, isNotNull);
-    expect(identical(controller.aiVerdictTransport, first), isTrue);
+    final first = expectCurrentDeclaration('declaration on');
+    expect(
+      identical(controller.aiVerdictTransport, first),
+      isTrue,
+      reason: 'read several times per commit, so it must not rebuild',
+    );
 
     await _setAiSettings(allowNoKey: false);
-    expect(controller.aiVerdictTransport, isNull);
-
-    await _setAiSettings(allowNoKey: true);
-    final second = controller.aiVerdictTransport;
-    expect(second, isNotNull);
+    final second = expectCurrentDeclaration('declaration off');
     expect(
       identical(second, first),
       isFalse,
-      reason: 'a rebuilt declaration must not hand back the old instance',
+      reason: 'the instance built for the other declaration must not be reused',
+    );
+
+    await _setAiSettings(allowNoKey: true);
+    final third = expectCurrentDeclaration('declaration back on');
+    expect(
+      identical(third, second),
+      isFalse,
+      reason: 'a cached instance still declares the strategy it was built for',
     );
   });
 

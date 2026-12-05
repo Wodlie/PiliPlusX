@@ -676,7 +676,8 @@ void main() {
   test('cancel_stops_further_apply', () async {
     final fake = _FakeTransport();
     addTearDown(fake.dispose);
-    final controller = bind(tag: 'cancel', transport: fake);
+    const String tag = 'cancel';
+    final controller = bind(tag: tag, transport: fake);
     // Its subject is cancellation on close, so all five gates must hold: there
     // must be a live subscription for onClose to cancel.
     expect(controller.aiGuardEnabled, isTrue);
@@ -690,8 +691,17 @@ void main() {
     await fake.emit(0, _verdictLine('r0'));
     expect(controller.guardAiRevision.value, 1);
 
-    // Retiring the list cancels the live batch.
-    controller.onClose();
+    // Retiring the list cancels the live batch, through Get's own lifecycle
+    // rather than a bare `onClose()`: `Get.delete` runs the controller's
+    // `onDelete`, which marks it closed *and* calls onClose exactly once. Calling
+    // onClose() directly leaves isClosed false, so the teardown guard above would
+    // close it a second time - and a second `scrollController.dispose()` asserts
+    // inside CommonController.
+    expect(
+      Get.delete<_GuardedController>(tag: tag, force: true),
+      isTrue,
+      reason: 'the controller must still be registered for this to close it',
+    );
     await _settle();
     expect(
       fake.hasSubscriber(0),

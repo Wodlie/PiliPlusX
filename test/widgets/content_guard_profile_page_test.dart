@@ -336,8 +336,11 @@ void main() {
       expect(find.text('钓鱼标题'), findsOneWidget);
       expect(find.byType(Switch), findsNWidgets(2));
       expect(_rowSwitch(tester, target.id).value, isFalse);
-      // 次数字样只在 hits > 1 时出现，这里每条都只出现一次。
-      expect(find.textContaining('次'), findsNothing);
+      // The hit suffix（` ×N 次`，页面 :653）只在 hits > 1 时出现。不能用
+      // `textContaining('次')`：页脚本身就是「保存后，下一次评论判定会带上这些
+      // 立场。」，含「次」，所以那条断言与下面一条（页脚必须存在）互相矛盾，
+      // 永远不可能同时成立。匹配乘号加数字，指的就是那个后缀。
+      expect(find.textContaining(RegExp(r'×\s*\d+\s*次')), findsNothing);
       expect(find.text(_footerHint), findsOneWidget);
 
       await _settleTimers(tester);
