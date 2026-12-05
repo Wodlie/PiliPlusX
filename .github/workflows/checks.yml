@@ -58,9 +58,18 @@ jobs:
         continue-on-error: true
         run: flutter analyze lib test
 
-      # `--timeout` bounds a single case. Without it a widget test that awaits a
-      # real HTTP response sits for the runner's 10-minute default and the job
-      # dies on its own timeout, reporting one vague cancellation instead of the
-      # two tests that hung.
-      - name: Test
-        run: flutter test test/content_guard test/widgets --reporter expanded --timeout 45s
+      # Split on purpose, and bounded at the shell.
+      #
+      # `--timeout` only reaches plain `test()` cases. `testWidgets` takes a
+      # `Duration timeout = Duration(minutes: 10)` PARAMETER (flutter_test/src/
+      # widget_tester.dart), so the flag cannot shorten it and one hung widget
+      # test costs ten minutes no matter what the command line says.
+      - name: Test unit
+        run: flutter test test/content_guard --reporter expanded --timeout 45s
+
+      # Widget tests get a shell-level bound instead. It cannot produce a tidy
+      # per-case failure, but it does keep a hang from consuming the whole job
+      # and from hiding the unit results above, and 124 in the log names the
+      # file that stalled.
+      - name: Test widgets (bounded)
+        run: timeout 900 flutter test test/widgets --reporter expanded
