@@ -58,5 +58,9 @@ jobs:
         continue-on-error: true
         run: flutter analyze lib test
 
+      # `--timeout` bounds a single case. Without it a widget test that awaits a
+      # real HTTP response sits for the runner's 10-minute default and the job
+      # dies on its own timeout, reporting one vague cancellation instead of the
+      # two tests that hung.
       - name: Test
-        run: flutter test test/content_guard test/widgets --reporter expanded
+        run: flutter test test/content_guard test/widgets --reporter expanded --timeout 45s
