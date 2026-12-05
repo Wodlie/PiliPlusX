@@ -54,12 +54,30 @@ class _ImageHashWorker {
   factory _ImageHashWorker() => _instance;
   _ImageHashWorker._();
 
+  /// Completes when the current isolate has sent its [SendPort].
   Completer<void> _ready = Completer<void>();
   SendPort? _sendPort;
-  final ReceivePort _receivePort = ReceivePort();
+
+  /// Handle of the isolate currently serving [_dataPort].
+  Isolate? _isolate;
+
+  /// Data port of the current isolate. One per isolate, closed with it.
+  ReceivePort? _dataPort;
+  StreamSubscription<dynamic>? _dataSubscription;
+
+  /// Exit/error notifications of the current isolate. A dedicated port: an
+  /// exit message on [_dataPort] would be parsed as a hash result.
+  ReceivePort? _lifecyclePort;
+  StreamSubscription<dynamic>? _lifecycleSubscription;
+
+  /// In-flight (re)start, so concurrent callers spawn exactly one isolate.
+  Future<void>? _startFuture;
+
   int _nextId = 0;
   final Map<int, Completer<List<String>>> _pending = {};
-  Completer<void>? _startingCompleter;
+
+  /// A restarted isolate that never reports ready must not hang a request.
+  static const Duration _readyTimeout = Duration(seconds: 5);
 
   /// Generation counter for priority queue ordering.
   int _generation = 0;
@@ -70,47 +88,123 @@ class _ImageHashWorker {
   /// Whether the isolate is currently processing a task.
   bool _workerBusy = false;
 
+  /// Spawn the next isolate unless one is already running or starting.
   Future<void> _start() async {
-    try {
-      await Isolate.spawn(_entryPoint, _receivePort.sendPort);
-    } catch (e) {
-      _ready.completeError(e);
-      _startingCompleter?.complete();
+    if (_sendPort != null) return;
+    final inFlight = _startFuture;
+    if (inFlight != null) {
+      await inFlight;
       return;
     }
-    _receivePort.listen(
-      (dynamic message) {
-        if (message is SendPort) {
-          _sendPort = message;
-          _ready.complete();
-          return;
-        }
-        final response = message as List<Object?>;
-        final id = response[0] as int;
-        if (response[1] == null) {
-          // Error response from worker
-          _pending.remove(id)?.complete(<String>[]);
-          _workerBusy = false;
-          _dispatchNext();
-          return;
-        }
-        final hashes = (response[1] as List<dynamic>).cast<String>();
-        _pending.remove(id)?.complete(hashes);
-        _workerBusy = false;
-        _dispatchNext();
-      },
-      onDone: () {
-        // Isolate died — reset for auto-restart
-        _ready = Completer<void>();
-        _startingCompleter = null;
-        for (final entry in _pending.entries) {
-          entry.value.complete(<String>[]);
-        }
-        _pending.clear();
-        _taskQueue.clear();
-        _workerBusy = false;
-      },
+
+    // Fresh ports per isolate: a replaced generation's late messages land on
+    // closed ports instead of on the new worker's state.
+    final dataPort = ReceivePort();
+    final lifecyclePort = ReceivePort();
+    _dataPort = dataPort;
+    _dataSubscription = dataPort.listen(_handleMessage);
+    _lifecyclePort = lifecyclePort;
+    _lifecycleSubscription = lifecyclePort.listen(
+      (_) => _handleIsolateGone(lifecyclePort),
     );
+    _ready = Completer<void>();
+    final ready = _ready;
+
+    final start = () async {
+      try {
+        final isolate = await Isolate.spawn(
+          _entryPoint,
+          dataPort.sendPort,
+          onExit: lifecyclePort.sendPort,
+          debugName: 'ImageHashWorker',
+        );
+        _isolate = isolate;
+        try {
+          isolate.addErrorListener(lifecyclePort.sendPort);
+        } catch (_) {
+          // Unsupported on this platform: [onExit] still reports a death.
+        }
+      } catch (_) {
+        // No usable isolate: fail this request instead of hanging on it and
+        // let the next one retry the spawn.
+        _teardownGeneration();
+        return;
+      }
+      await ready.future.timeout(
+        _readyTimeout,
+        onTimeout: _teardownGeneration,
+      );
+    }();
+
+    _startFuture = start;
+    try {
+      await start;
+    } finally {
+      if (identical(_startFuture, start)) _startFuture = null;
+    }
+  }
+
+  /// Data-port messages: the isolate's [SendPort] handshake, then results.
+  void _handleMessage(dynamic message) {
+    if (message is SendPort) {
+      // Ignore the handshake of an already replaced isolate.
+      if (_ready.isCompleted) return;
+      _sendPort = message;
+      _ready.complete();
+      return;
+    }
+    final response = message as List<Object?>;
+    final id = response[0] as int;
+    if (response[1] == null) {
+      // Error response from worker
+      _pending.remove(id)?.complete(<String>[]);
+      _workerBusy = false;
+      _dispatchNext();
+      return;
+    }
+    final hashes = (response[1] as List<dynamic>).cast<String>();
+    _pending.remove(id)?.complete(hashes);
+    _workerBusy = false;
+    _dispatchNext();
+  }
+
+  /// The isolate of [lifecyclePort]'s generation exited or reported an error.
+  void _handleIsolateGone(ReceivePort lifecyclePort) {
+    // A notification from a generation that was already replaced is not news.
+    if (!identical(lifecyclePort, _lifecyclePort)) return;
+    // Only a worker that had become ready is respawned eagerly: a platform
+    // that cannot keep one alive falls back to the next request's retry
+    // instead of a spawn loop.
+    final wasReady = _sendPort != null;
+    _teardownGeneration();
+    _startFuture = null;
+    if (wasReady) unawaited(_start());
+  }
+
+  /// Release the current isolate and fail its in-flight work.
+  void _teardownGeneration() {
+    _dataSubscription?.cancel();
+    _dataSubscription = null;
+    _lifecycleSubscription?.cancel();
+    _lifecycleSubscription = null;
+    _dataPort?.close();
+    _dataPort = null;
+    _lifecyclePort?.close();
+    _lifecyclePort = null;
+    _isolate?.kill(priority: Isolate.immediate);
+    _isolate = null;
+    _sendPort = null;
+
+    // Fail in-flight requests now instead of letting each of them sit out its
+    // 15s timeout.
+    for (final completer in _pending.values) {
+      completer.complete(<String>[]);
+    }
+    _pending.clear();
+    _taskQueue.clear();
+    _workerBusy = false;
+
+    if (!_ready.isCompleted) _ready.complete();
   }
 
   static void _entryPoint(SendPort mainSendPort) {
@@ -141,17 +235,11 @@ class _ImageHashWorker {
     bool flipEnabled = true,
     bool rotateEnabled = true,
   }) async {
-    if (!_ready.isCompleted) {
-      if (_startingCompleter == null) {
-        _startingCompleter = Completer<void>();
-        await _start();
-        if (!_startingCompleter!.isCompleted) {
-          _startingCompleter!.complete();
-        }
-      } else {
-        await _startingCompleter!.future;
-      }
-      await _ready.future;
+    if (_sendPort == null) {
+      await _start();
+      // The isolate may have died while starting; retry once against its
+      // replacement so the first request after a crash is not lost.
+      if (_sendPort == null) await _start();
     }
     if (_sendPort == null) {
       return <String>[];
@@ -180,10 +268,12 @@ class _ImageHashWorker {
       _pending.remove(oldest.id)?.complete(<String>[]);
     }
     if (_workerBusy || _taskQueue.isEmpty) return;
+    final sendPort = _sendPort;
+    if (sendPort == null) return;
     _taskQueue.sort((a, b) => b.generation.compareTo(a.generation));
     final task = _taskQueue.removeAt(0);
     _workerBusy = true;
-    _sendPort!.send([
+    sendPort.send([
       task.id,
       task.bytes,
       task.flipEnabled,

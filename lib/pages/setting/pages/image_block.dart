@@ -545,7 +545,7 @@ class _ImageBlockSettingPageState extends State<ImageBlockSettingPage> {
               title: '水平翻转变体',
               subtitle: '将图片水平翻转后计算pHash，加强屏蔽效果',
               setKey: SettingBoxKey.imageBlockFlipEnabled,
-              defaultVal: true,
+              defaultVal: false,
               onChanged: (_) {
                 ImageBlockService.invalidateResultCache();
                 setState(() {});
@@ -556,7 +556,7 @@ class _ImageBlockSettingPageState extends State<ImageBlockSettingPage> {
               title: '旋转变体',
               subtitle: '将图片旋转后计算pHash，加强屏蔽效果',
               setKey: SettingBoxKey.imageBlockRotateEnabled,
-              defaultVal: true,
+              defaultVal: false,
               onChanged: (_) {
                 ImageBlockService.invalidateResultCache();
                 setState(() {});
