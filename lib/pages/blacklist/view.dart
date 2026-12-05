@@ -65,15 +65,17 @@ class _BlackListPageState extends State<BlackListPage>
 
   @override
   void dispose() {
-    // 只有确认已拿到全集（服务端列表已翻到末尾 / 本地名单）才整体替换本地
-    // 过滤缓存；分页未走完时页面数据只是全集的一部分，整体替换会让未加载
-    // 的用户从本地过滤源消失（移除操作已按 mid 增量维护缓存）。
+    // 确认已拿到全集（服务端列表已翻到末尾 / 本地名单）后，把服务端名单原地
+    // 并入本地过滤缓存（并集，而非整体替换）：手工添加/导入的 mid 不在服务端
+    // 列表里，整体替换会把它们剔除。addAll 保持集合对象不变，controller 的快照
+    // 与 onClose 回写仍是同一个集合；移除语义由 Pref.removeBlackMid 增量维护。
     if (_blackListController.isEnd) {
-      if (_blackListController.loadingState.value
-          case Success(:final response)) {
-        final blackMids = response?.map((e) => e.mid!).toSet() ?? {};
-        GlobalData().blackMids = blackMids;
-        Pref.blackMids = blackMids;
+      if (_blackListController.loadingState.value case Success(
+        :final response,
+      )) {
+        final serverMids = response?.map((e) => e.mid!).toSet() ?? {};
+        GlobalData().blackMids.addAll(serverMids);
+        Pref.blackMids = GlobalData().blackMids;
       }
     }
     _tabController.dispose();
