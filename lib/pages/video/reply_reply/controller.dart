@@ -2,8 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
-    show ReplyInfo, DetailListReply, DialogListReply;
-import 'package:PiliPlus/grpc/fold_list_req_ext.dart';
+    show FoldCard, FoldListResp, ReplyInfo, DetailListReply, DialogListReply;
 import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
@@ -90,7 +89,7 @@ class VideoReplyReplyController extends ReplyController<DetailListReply>
           ? data.subjectControl.count.toInt()
           : -1;
     } else {
-      applyFoldCardFromDetail(data);
+      handleFoldCards(data.mixedCards);
       count.value = data.root.count.toInt();
       if (isRefresh && !hasRoot) {
         firstFloor.value ??= data.root;
@@ -99,7 +98,6 @@ class VideoReplyReplyController extends ReplyController<DetailListReply>
         setIndexById(Int64(id!), data.root.replies);
         id = null;
       }
-
     }
 
     handlePagination(
@@ -128,7 +126,7 @@ class VideoReplyReplyController extends ReplyController<DetailListReply>
   /// 楼中楼同样走 `Reply/FoldList`，oid/type 取本页上下文。
   @override
   Future<LoadingState<FoldListResp>> fetchFoldList(String offset) =>
-      ReplyGrpc.foldListForMixin(type: replyType, oid: oid, offset: offset);
+      ReplyGrpc.foldList(type: replyType, oid: oid, offset: offset);
 
   /// 与当前排序口径保持一致：热度按点赞倒序，时间按发布时间升序。
   void sortByCurrentOrder(List<ReplyInfo> list) {

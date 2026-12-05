@@ -2,10 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
-    show MainListReply;
+    show FoldListResp, MainListReply;
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart' as gen;
 import 'package:PiliPlus/grpc/bilibili/pagination.pb.dart';
-import 'package:PiliPlus/grpc/fold_list_req_ext.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/pages/video/reply/controller.dart';
@@ -18,8 +17,8 @@ import 'package:get/get.dart';
 
 /// 根评论区折叠评论的状态机（官方 FOLD 卡 → FoldList → 插回列表）。
 ///
-/// 背景：生成物 `MixedCard_Type` 缺 `FOLD(2)`，修复需要把手写兼容层接进
-/// 控制器。接进去以后暴露出三个必须在控制器层钉死的行为：
+/// 生成物 `MixedCard_Type` 已含 `FOLD(2)`，`MixedCard` 也带 oneof `fold(5)`，
+/// 折卡由 ReplyFoldMixin 直接读生成字段。这里钉死三个控制器层行为：
 ///
 /// 1. 空游标的折叠卡不能被当成「找到了」而截断遍历；
 /// 2. 刷新后折叠状态必须重置，否则折叠评论被整页替换后再也拉不回来；
@@ -64,16 +63,16 @@ class _TestVideoReplyController extends VideoReplyController {
   }
 }
 
-/// 用**手写**（含 FOLD(2)）的编码器生成 wire 字节，模拟服务端下发。
-List<int> _encodeFold({required String offset}) => MixedCard(
-  type: MixedCardType.FOLD,
-  fold: FoldCard(
+/// 用生成类编码 wire 字节，模拟服务端下发。
+List<int> _encodeFold({required String offset}) => gen.MixedCard(
+  type: gen.MixedCard_Type.FOLD,
+  fold: gen.FoldCard(
     bottomText: '已为您过滤部分不友善评论',
     foldPagination: FeedPagination(offset: offset),
   ),
 ).writeToBuffer();
 
-/// 把 wire 字节塞回**生成类** MixedCard：线上的 FOLD 就是这样落到 unknownFields。
+/// 把 wire 字节解回生成类：FOLD 与 fold(5) 现在都是生成字段。
 gen.MixedCard _wireFold({required String offset, int? rank}) {
   final card = gen.MixedCard.fromBuffer(_encodeFold(offset: offset));
   if (rank != null) card.displayRank = Int64(rank);

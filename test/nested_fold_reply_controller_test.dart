@@ -4,7 +4,6 @@ import 'dart:typed_data';
 
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart' as gen;
 import 'package:PiliPlus/grpc/bilibili/pagination.pb.dart';
-import 'package:PiliPlus/grpc/fold_list_req_ext.dart';
 import 'package:PiliPlus/grpc/grpc_req.dart';
 import 'package:PiliPlus/grpc/url.dart';
 import 'package:PiliPlus/http/init.dart';
@@ -63,7 +62,7 @@ class _ReplyAdapter implements HttpClientAdapter {
     final GeneratedMessage request = switch (path) {
       GrpcUrl.dialogList => gen.DialogListReq.fromBuffer(bytes),
       GrpcUrl.detailList => gen.DetailListReq.fromBuffer(bytes),
-      GrpcUrl.foldList => FoldListReq.fromBuffer(bytes),
+      GrpcUrl.foldList => gen.FoldListReq.fromBuffer(bytes),
       _ => throw StateError('Unexpected request: $path'),
     };
     requests.add((path: path, message: request));
@@ -87,9 +86,9 @@ class _ReplyAdapter implements HttpClientAdapter {
 gen.ReplyInfo _reply(int id, {int likes = 0}) =>
     gen.ReplyInfo(id: Int64(id), like: Int64(likes));
 
-List<int> _foldBytes(String offset) => MixedCard(
-  type: MixedCardType.FOLD,
-  fold: FoldCard(foldPagination: FeedPagination(offset: offset)),
+List<int> _foldBytes(String offset) => gen.MixedCard(
+  type: gen.MixedCard_Type.FOLD,
+  fold: gen.FoldCard(foldPagination: FeedPagination(offset: offset)),
 ).writeToBuffer();
 
 gen.DetailListReply _detail(
@@ -231,20 +230,20 @@ void main() {
   }
 
   test(
-    'nested decoder skips malformed, missing and empty-offset cards',
+    'nested decoder skips non-fold, missing-fold and empty-offset cards',
     () async {
       adapter.handlers[GrpcUrl.detailList] = (_) async => _detail(
         [1, 2],
         cards: [
-          [0x08],
-          MixedCard(type: MixedCardType.FOLD).writeToBuffer(),
+          gen.MixedCard(type: gen.MixedCard_Type.QUESTION).writeToBuffer(),
+          gen.MixedCard(type: gen.MixedCard_Type.FOLD).writeToBuffer(),
           _foldBytes(''),
           _foldBytes('nested-fold'),
         ],
       );
       adapter.handlers[GrpcUrl.foldList] = (request) async {
-        expect((request as FoldListReq).pagination.offset, 'nested-fold');
-        return FoldListResp(replies: [_reply(700, likes: 99)]);
+        expect((request as gen.FoldListReq).pagination.offset, 'nested-fold');
+        return gen.FoldListResp(replies: [_reply(700, likes: 99)]);
       };
       final ctr = controller();
       await ctr.queryData();
@@ -267,7 +266,7 @@ void main() {
           : _detail([2], cards: [_foldBytes('later-fold')]);
     };
     adapter.handlers[GrpcUrl.foldList] = (_) async =>
-        FoldListResp(replies: [_reply(700, likes: 99)]);
+        gen.FoldListResp(replies: [_reply(700, likes: 99)]);
     final ctr = controller();
     await ctr.queryData();
     expect(
@@ -284,9 +283,9 @@ void main() {
         _detail([1], cards: [_foldBytes('fold-1')]);
     final offsets = <String>[];
     adapter.handlers[GrpcUrl.foldList] = (request) async {
-      final offset = (request as FoldListReq).pagination.offset;
+      final offset = (request as gen.FoldListReq).pagination.offset;
       offsets.add(offset);
-      return FoldListResp(
+      return gen.FoldListResp(
         replies: [
           _reply(
             offset == 'fold-1' ? 700 : 701,
@@ -322,7 +321,7 @@ void main() {
             : _detail([2]);
       };
       adapter.handlers[GrpcUrl.foldList] = (_) async =>
-          FoldListResp(replies: [_reply(700, likes: 99)]);
+          gen.FoldListResp(replies: [_reply(700, likes: 99)]);
       final ctr = controller();
       await ctr.queryData();
       final card = ctr.foldCard.value;
@@ -358,7 +357,7 @@ void main() {
       adapter.handlers[GrpcUrl.foldList] = (_) async {
         requested.complete();
         await gate.future;
-        return FoldListResp(replies: [_reply(700)]);
+        return gen.FoldListResp(replies: [_reply(700)]);
       };
       final ctr = controller();
       final first = ctr.queryData();
@@ -380,7 +379,7 @@ void main() {
       adapter.handlers[GrpcUrl.detailList] = (_) async =>
           _detail([1], cards: [_foldBytes('manual')]);
       adapter.handlers[GrpcUrl.foldList] = (_) async =>
-          FoldListResp(replies: [_reply(700)]);
+          gen.FoldListResp(replies: [_reply(700)]);
       final ctr = controller();
       await ctr.queryData();
       expect(ctr.canShowFoldEntry, isTrue);

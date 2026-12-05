@@ -941,7 +941,7 @@ void main() {
     }
 
     test(
-      'fold and bridge preserve and recursively mark only when requested',
+      'fold preserves and recursively marks only when requested',
       () async {
         adapter.foldPage = gen.FoldListResp(
           replies: [
@@ -985,23 +985,6 @@ void main() {
           expect(
             ReplyGrpc.getBlockReason(
               retained.dataOrNull!.replies.first.replies.single,
-            ),
-            contains('关键词过滤'),
-          );
-          ReplyGrpc.clearBlockedReasons();
-          final bridged = await ReplyGrpc.foldListForMixin(
-            oid: 12345,
-            type: 1,
-            offset: '',
-            retainBlockedReplies: true,
-          );
-          expect(bridged.dataOrNull!.replies.map((item) => item.id.toInt()), [
-            921,
-            923,
-          ]);
-          expect(
-            ReplyGrpc.getBlockReason(
-              bridged.dataOrNull!.replies.first.replies.single,
             ),
             contains('关键词过滤'),
           );

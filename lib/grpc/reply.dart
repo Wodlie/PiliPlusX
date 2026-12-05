@@ -1,7 +1,6 @@
 import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart';
 import 'package:PiliPlus/grpc/bilibili/pagination.pb.dart';
-import 'package:PiliPlus/grpc/fold_list_req_ext.dart' as fold_ext;
 import 'package:PiliPlus/grpc/grpc_req.dart';
 import 'package:PiliPlus/grpc/url.dart';
 import 'package:PiliPlus/http/loading_state.dart';
@@ -602,7 +601,7 @@ abstract final class ReplyGrpc {
 
   /// 官方折叠的二级评论（Reply/FoldList）。
   /// 游标来自 DetailListReply.mixed_cards[11].fold.fold_pagination.offset
-  /// （见 fold_list_req_ext.dart 的 decodeFoldCardFromUnknown）。
+  /// （生成的 MixedCard 已是 oneof { fold = 5 }，按类型直接取）。
   static Future<LoadingState<FoldListResp>> foldList({
     required int type,
     required int oid,
@@ -641,32 +640,6 @@ abstract final class ReplyGrpc {
       res.dataOrNull?.replies.removeWhere(needRemoveGrpc);
     }
     return res;
-  }
-
-  /// fork 的 ReplyFoldMixin 用的是 fold_list_req_ext.dart 里手写的 FoldListResp。
-  /// 上游 2.2.0 已生成同构消息，故复用上面的取数与屏蔽逻辑，只把返回消息按线
-  /// 格式换成 fork 类型，避免两套 FoldList 取数实现逐渐分叉。
-  static Future<LoadingState<fold_ext.FoldListResp>> foldListForMixin({
-    required int type,
-    required int oid,
-    required String offset,
-    String extra = '',
-    bool retainBlockedReplies = false,
-  }) async {
-    final res = await foldList(
-      type: type,
-      oid: oid,
-      offset: offset,
-      extra: extra,
-      retainBlockedReplies: retainBlockedReplies,
-    );
-    return switch (res) {
-      Success(:final response) => Success(
-        fold_ext.FoldListResp.fromBuffer(response.writeToBuffer()),
-      ),
-      Error(:final errMsg, :final code) => Error(errMsg, code: code),
-      _ => LoadingState.loading(),
-    };
   }
 
   static Future<LoadingState<SearchItemReply>> searchItem({

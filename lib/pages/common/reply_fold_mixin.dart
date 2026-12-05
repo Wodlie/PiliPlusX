@@ -1,15 +1,16 @@
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
-    show MainListReply, ReplyInfo;
-import 'package:PiliPlus/grpc/fold_list_req_ext.dart';
+    show FoldCard, FoldListResp, MainListReply, MixedCard, ReplyInfo;
+import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pbenum.dart'
+    show MixedCard_Type;
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
 import 'package:PiliPlus/pages/common/reply/reply_footer_mixin.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:get/get.dart';
-import 'package:protobuf/protobuf.dart' show GeneratedMessage;
 
 /// Shared state and pagination for official folded replies.
-mixin ReplyFoldMixin<R> on ReplyController<R> implements ReplyFooterController<R> {
+mixin ReplyFoldMixin<R> on ReplyController<R>
+    implements ReplyFooterController<R> {
   Rxn<FoldCard> get foldCard;
 
   final foldedIds = <int>{};
@@ -73,7 +74,7 @@ mixin ReplyFoldMixin<R> on ReplyController<R> implements ReplyFooterController<R
       return false;
     }
     for (final mixedCard in reply.mixedCards) {
-      final card = decodeFoldCardFromMixedCard(mixedCard);
+      final card = foldCardOf(mixedCard);
       if (card == null) continue;
       foldCard.value = card;
       foldRank = mixedCard.hasDisplayRank() ? mixedCard.displayRank.toInt() : 0;
@@ -82,12 +83,16 @@ mixin ReplyFoldMixin<R> on ReplyController<R> implements ReplyFooterController<R
     return false;
   }
 
-  bool applyFoldCardFromDetail(GeneratedMessage reply) {
+  /// Nested reply lists carry the same mixed_cards payload as the root list.
+  bool handleFoldCards(List<MixedCard> cards) {
     if (foldCard.value != null) return false;
-    final card = decodeFoldCardFromUnknown(reply);
-    if (card == null) return false;
-    foldCard.value = card;
-    return true;
+    for (final mixedCard in cards) {
+      final card = foldCardOf(mixedCard);
+      if (card == null) continue;
+      foldCard.value = card;
+      return true;
+    }
+    return false;
   }
 
   void resetFoldState() {
@@ -146,4 +151,15 @@ mixin ReplyFoldMixin<R> on ReplyController<R> implements ReplyFooterController<R
     }
     return true;
   }
+}
+
+/// Fold-card acceptance rule shared by the root list and the nested reply list.
+///
+/// MixedCard keeps the enum field type (tag 1) beside the oneof
+/// { question = 4; fold = 5 }; only a FOLD card with a non-empty fold cursor
+/// counts, so an empty or absent payload never masks a later usable card.
+FoldCard? foldCardOf(MixedCard card) {
+  if (card.type != MixedCard_Type.FOLD || !card.hasFold()) return null;
+  final fold = card.fold;
+  return fold.foldPagination.offset.isNotEmpty ? fold : null;
 }
