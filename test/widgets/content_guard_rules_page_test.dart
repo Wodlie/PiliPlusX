@@ -235,6 +235,10 @@ void main() {
     // `AnonymousAccount` 的构造函数就发 /x/frontend/finger/spi
     // （lib/utils/accounts/account.dart）。换上内存 adapter 之后那条请求由本文件
     // 就地应答，一个字节也出不了这个进程。
+    // `Request.dio` is a `late` field assigned by the singleton's constructor,
+    // so touching it before the first `Request()` throws LateInitializationError
+    // rather than creating it. Build the singleton first, then swap its adapter.
+    Request();
     originalAdapter = Request.dio.httpClientAdapter;
     offlineAdapter = _OfflineAdapter();
     Request.dio.httpClientAdapter = offlineAdapter;

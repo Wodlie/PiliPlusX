@@ -178,6 +178,10 @@ void main() {
     // 解析都会发 /x/frontend/finger/spi（lib/utils/accounts/account.dart）。
     // 先换掉 dio 的适配器，请求就出不了这个进程；顺带也不必再依赖
     // flutter_test 的 HttpOverrides 兜底。
+    // `Request.dio` is a `late` field assigned by the singleton's constructor,
+    // so touching it before the first `Request()` throws LateInitializationError
+    // rather than creating it. Build the singleton first, then swap its adapter.
+    Request();
     originalAdapter = Request.dio.httpClientAdapter;
     offlineAdapter = _OfflineAdapter();
     Request.dio.httpClientAdapter = offlineAdapter;
