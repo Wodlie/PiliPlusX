@@ -68,11 +68,21 @@ abstract final class SearchHttp {
   }) async {
     // 各搜索类型对应的接口（`综合` 走 searchAll）
     String api = searchType.api;
+    // 港澳台分支必须在签名前定稿：w_rid 覆盖的 search_type 与实发参数不一致，
+    // 服务端会按伪造请求判风控。
+    String searchTypeName = searchType.name;
+    if (searchType == SearchType.media_hk_bangumi) {
+      if (Pref.apiHKUrl.isEmpty) {
+        return const Error('请在 设置-其他设置-港澳台代理 中设置代理服务器');
+      }
+      searchTypeName = SearchType.media_bangumi.name;
+      api = Pref.apiHKUrl + Api.searchByType;
+    }
     final gaiaFields = RequestIdentityAdapter.preserveGaiaFields(
       gaiaVtoken: gaiaVtoken,
     );
     final params = await WbiSign.makSign({
-      'search_type': searchType.name,
+      'search_type': searchTypeName,
       'keyword': keyword,
       'page': page,
       if (order != null && order.isNotEmpty) 'order': order,
@@ -88,13 +98,6 @@ abstract final class SearchHttp {
       'web_location': 1430654,
       ...gaiaFields,
     });
-    if (searchType == SearchType.media_hk_bangumi) {
-      if (Pref.apiHKUrl.isEmpty) {
-        return const Error('请在 设置-其他设置-港澳台代理 中设置代理服务器');
-      }
-      params['search_type'] = SearchType.media_bangumi.name;
-      api = Pref.apiHKUrl + Api.searchByType;
-    }
     final res = await Request().get(
       api,
       queryParameters: params,

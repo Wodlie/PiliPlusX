@@ -142,10 +142,11 @@ class _SearchResultPageState extends State<SearchResultPage>
               tabAlignment: TabAlignment.start,
               onTap: (index) {
                 if (!_tabController.indexIsChanging) {
-                  if (_searchResultController.toTopIndex.value == index) {
+                  final searchIndex = SearchType.actives[index].index;
+                  if (_searchResultController.toTopIndex.value == searchIndex) {
                     _searchResultController.toTopIndex.refresh();
                   } else {
-                    _searchResultController.toTopIndex.value = index;
+                    _searchResultController.toTopIndex.value = searchIndex;
                   }
                 }
               },
