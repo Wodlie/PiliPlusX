@@ -55,6 +55,10 @@ abstract final class Pref {
   static final Box _video = GStorage.video;
   static final Box _localCache = GStorage.localCache;
 
+  /// 越界、负数或非 int 的存储索引一律按缺失处理（`elementAtOrNull` 对负数抛 RangeError）。
+  static T? _enumAt<T>(List<T> values, dynamic index) =>
+      index is int && index >= 0 ? values.elementAtOrNull(index) : null;
+
   static UserInfoData? get userInfoCache =>
       GStorage.userInfo.get('userInfoCache');
 
@@ -108,17 +112,19 @@ abstract final class Pref {
   }
 
   static MemberTabType get memberTab =>
-      MemberTabType.values[_setting.get(
-        SettingBoxKey.memberTab,
-        defaultValue: 0,
-      )];
+      _enumAt(
+        MemberTabType.values,
+        _setting.get(SettingBoxKey.memberTab, defaultValue: 0),
+      ) ??
+      MemberTabType.def;
 
   static int get _themeTypeInt => _setting.get(
     SettingBoxKey.themeMode,
     defaultValue: ThemeType.system.index,
   );
 
-  static ThemeType get themeType => ThemeType.values[_themeTypeInt];
+  static ThemeType get themeType =>
+      _enumAt(ThemeType.values, _themeTypeInt) ?? ThemeType.system;
 
   static ThemeMode get themeMode => switch (_themeTypeInt) {
     0 => ThemeMode.light,
@@ -152,8 +158,9 @@ abstract final class Pref {
           (item) => Pair<SegmentType, SkipType>(
             first: item,
             second: item.index < list.length
-                ? .values[list[item.index]]
-                : .skipOnce,
+                ? _enumAt(SkipType.values, list[item.index]) ??
+                      SkipType.skipOnce
+                : SkipType.skipOnce,
           ),
         )
         .toList();
@@ -180,25 +187,38 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.defaultPicQa, defaultValue: 10);
 
   static DynamicBadgeMode get dynamicBadgeType =>
-      DynamicBadgeMode.values[_setting.get(
-        SettingBoxKey.dynamicBadgeMode,
-        defaultValue: DynamicBadgeMode.number.index,
-      )];
+      _enumAt(
+        DynamicBadgeMode.values,
+        _setting.get(
+          SettingBoxKey.dynamicBadgeMode,
+          defaultValue: DynamicBadgeMode.number.index,
+        ),
+      ) ??
+      DynamicBadgeMode.number;
 
   static DynamicBadgeMode get msgBadgeMode =>
-      DynamicBadgeMode.values[_setting.get(
-        SettingBoxKey.msgBadgeMode,
-        defaultValue: DynamicBadgeMode.number.index,
-      )];
+      _enumAt(
+        DynamicBadgeMode.values,
+        _setting.get(
+          SettingBoxKey.msgBadgeMode,
+          defaultValue: DynamicBadgeMode.number.index,
+        ),
+      ) ??
+      DynamicBadgeMode.number;
 
   static Set<MsgUnReadType> get msgUnReadTypeV2 =>
       (_setting.get(SettingBoxKey.msgUnReadTypeV2) as List?)
-          ?.map((index) => MsgUnReadType.values[index])
+          ?.map(
+            (index) =>
+                index is int ? _enumAt(MsgUnReadType.values, index) : null,
+          )
+          .whereType<MsgUnReadType>()
           .toSet() ??
       MsgUnReadType.values.toSet();
 
   static NavigationBarType get defaultHomePage =>
-      NavigationBarType.values[defaultHomePageIndex];
+      _enumAt(NavigationBarType.values, defaultHomePageIndex) ??
+      NavigationBarType.home;
 
   static int get defaultHomePageIndex => _setting.get(
     SettingBoxKey.defaultHomePage,
@@ -215,10 +235,14 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.recommendCardWidth, defaultValue: 240.0);
 
   static UpPanelPosition get upPanelPosition =>
-      UpPanelPosition.values[_setting.get(
-        SettingBoxKey.upPanelPosition,
-        defaultValue: UpPanelPosition.leftFixed.index,
-      )];
+      _enumAt(
+        UpPanelPosition.values,
+        _setting.get(
+          SettingBoxKey.upPanelPosition,
+          defaultValue: UpPanelPosition.leftFixed.index,
+        ),
+      ) ??
+      UpPanelPosition.leftFixed;
 
   static bool get showHomeRefreshFab =>
       _setting.get(SettingBoxKey.showHomeRefreshFab, defaultValue: false);
@@ -235,20 +259,31 @@ abstract final class Pref {
       _setting.put(SettingBoxKey.fullScreenMode, mode.index);
       return mode;
     }
-    return FullScreenMode.values[index];
+    return _enumAt(FullScreenMode.values, index) ??
+        (horizontalScreen && DeviceUtils.isTablet
+            ? FullScreenMode.none
+            : FullScreenMode.auto);
   }
 
   static BtmProgressBehavior get btmProgressBehavior =>
-      BtmProgressBehavior.values[_setting.get(
-        SettingBoxKey.btmProgressBehavior,
-        defaultValue: BtmProgressBehavior.alwaysShow.index,
-      )];
+      _enumAt(
+        BtmProgressBehavior.values,
+        _setting.get(
+          SettingBoxKey.btmProgressBehavior,
+          defaultValue: BtmProgressBehavior.alwaysShow.index,
+        ),
+      ) ??
+      BtmProgressBehavior.alwaysShow;
 
   static SubtitlePrefType get subtitlePreferenceV2 =>
-      SubtitlePrefType.values[_setting.get(
-        SettingBoxKey.subtitlePreferenceV2,
-        defaultValue: SubtitlePrefType.off.index,
-      )];
+      _enumAt(
+        SubtitlePrefType.values,
+        _setting.get(
+          SettingBoxKey.subtitlePreferenceV2,
+          defaultValue: SubtitlePrefType.off.index,
+        ),
+      ) ??
+      SubtitlePrefType.off;
 
   static bool get useRelativeSlide =>
       _setting.get(SettingBoxKey.useRelativeSlide, defaultValue: false);
@@ -351,7 +386,8 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.systemProxyPort, defaultValue: '');
 
   static DynamicsTabType get defaultDynamicType =>
-      DynamicsTabType.values[defaultDynamicTypeIndex];
+      _enumAt(DynamicsTabType.values, defaultDynamicTypeIndex) ??
+      DynamicsTabType.all;
 
   static int get defaultDynamicTypeIndex => _setting.get(
     SettingBoxKey.defaultDynamicType,
@@ -398,10 +434,14 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.dynamicPeriod, defaultValue: 5);
 
   static FlexSchemeVariant get schemeVariant =>
-      FlexSchemeVariant.values[_setting.get(
-        SettingBoxKey.schemeVariant,
-        defaultValue: FlexSchemeVariant.material3Legacy.index,
-      )];
+      _enumAt(
+        FlexSchemeVariant.values,
+        _setting.get(
+          SettingBoxKey.schemeVariant,
+          defaultValue: FlexSchemeVariant.material3Legacy.index,
+        ),
+      ) ??
+      FlexSchemeVariant.material3Legacy;
 
   static double get danmakuFontScaleFS => _setting.get(
     SettingBoxKey.danmakuFontScaleFS,
@@ -709,7 +749,7 @@ abstract final class Pref {
         return .normal;
       } else {
         _setting.put(SettingBoxKey.appFontWeightV2, valV1);
-        return .values[valV1];
+        return _enumAt(FontWeight.values, valV1) ?? FontWeight.normal;
       }
     }
 
@@ -717,7 +757,7 @@ abstract final class Pref {
     if (val == null) {
       return .normal;
     }
-    return .values[val];
+    return _enumAt(FontWeight.values, val) ?? FontWeight.normal;
   }
 
   static bool get enableDragSubtitle =>
@@ -882,10 +922,14 @@ abstract final class Pref {
   );
 
   static BarHideType get barHideType =>
-      BarHideType.values[_setting.get(
-        SettingBoxKey.barHideType,
-        defaultValue: BarHideType.sync.index,
-      )];
+      _enumAt(
+        BarHideType.values,
+        _setting.get(
+          SettingBoxKey.barHideType,
+          defaultValue: BarHideType.sync.index,
+        ),
+      ) ??
+      BarHideType.sync;
 
   static bool get enableSearchWord =>
       _setting.get(SettingBoxKey.enableSearchWord, defaultValue: false);
@@ -933,31 +977,47 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.enableHttp2, defaultValue: false);
 
   static ReplySortType get replySortType =>
-      ReplySortType.values[_setting.get(
-        SettingBoxKey.replySortType,
-        defaultValue: ReplySortType.hot.index,
-      )];
+      _enumAt(
+        ReplySortType.values,
+        _setting.get(
+          SettingBoxKey.replySortType,
+          defaultValue: ReplySortType.hot.index,
+        ),
+      ) ??
+      ReplySortType.hot;
 
   static ReplySortType get reply2SortType =>
-      ReplySortType.values[_setting.get(
-        SettingBoxKey.reply2SortType,
-        defaultValue: ReplySortType.time.index,
-      )];
+      _enumAt(
+        ReplySortType.values,
+        _setting.get(
+          SettingBoxKey.reply2SortType,
+          defaultValue: ReplySortType.time.index,
+        ),
+      ) ??
+      ReplySortType.time;
 
   static DynamicBadgeMode get dynamicBadgeMode =>
-      DynamicBadgeMode.values[_setting.get(
-        SettingBoxKey.dynamicBadgeMode,
-        defaultValue: DynamicBadgeMode.number.index,
-      )];
+      _enumAt(
+        DynamicBadgeMode.values,
+        _setting.get(
+          SettingBoxKey.dynamicBadgeMode,
+          defaultValue: DynamicBadgeMode.number.index,
+        ),
+      ) ??
+      DynamicBadgeMode.number;
 
   static bool get enableMYBar =>
       _setting.get(SettingBoxKey.enableMYBar, defaultValue: true);
 
   static Transition get pageTransition =>
-      Transition.values[_setting.get(
-        SettingBoxKey.pageTransition,
-        defaultValue: Transition.native.index,
-      )];
+      _enumAt(
+        Transition.values,
+        _setting.get(
+          SettingBoxKey.pageTransition,
+          defaultValue: Transition.native.index,
+        ),
+      ) ??
+      Transition.native;
 
   static bool get enableQuickDouble =>
       _setting.get(SettingBoxKey.enableQuickDouble, defaultValue: false);
@@ -1174,10 +1234,14 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.defaultToastOp, defaultValue: 1.0);
 
   static PlayRepeat get playRepeat =>
-      PlayRepeat.values[_video.get(
-        VideoBoxKey.playRepeat,
-        defaultValue: PlayRepeat.pause.index,
-      )];
+      _enumAt(
+        PlayRepeat.values,
+        _video.get(
+          VideoBoxKey.playRepeat,
+          defaultValue: PlayRepeat.pause.index,
+        ),
+      ) ??
+      PlayRepeat.pause;
 
   static int get cacheVideoFit =>
       _video.get(VideoBoxKey.cacheVideoFit, defaultValue: 1);
@@ -1281,10 +1345,14 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.showMemberShop, defaultValue: false);
 
   static SuperChatType get superChatType =>
-      SuperChatType.values[_setting.get(
-        SettingBoxKey.superChatType,
-        defaultValue: SuperChatType.valid.index,
-      )];
+      _enumAt(
+        SuperChatType.values,
+        _setting.get(
+          SettingBoxKey.superChatType,
+          defaultValue: SuperChatType.valid.index,
+        ),
+      ) ??
+      SuperChatType.valid;
 
   static double get fullScreenSCWidth => _setting.get(
     SettingBoxKey.fullScreenSCWidth,
@@ -1335,12 +1403,18 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.desktopVolume, defaultValue: 1.0);
 
   static SkipType get pgcSkipType =>
-      SkipType.values[_setting.get(SettingBoxKey.pgcSkipType) ??
-          SkipType.skipOnce.index];
+      _enumAt(
+        SkipType.values,
+        _setting.get(SettingBoxKey.pgcSkipType) ?? SkipType.skipOnce.index,
+      ) ??
+      SkipType.skipOnce;
 
   static PlayRepeat get audioPlayMode =>
-      PlayRepeat.values[_setting.get(SettingBoxKey.audioPlayMode) ??
-          PlayRepeat.listOrder.index];
+      _enumAt(
+        PlayRepeat.values,
+        _setting.get(SettingBoxKey.audioPlayMode) ?? PlayRepeat.listOrder.index,
+      ) ??
+      PlayRepeat.listOrder;
 
   static bool get enablePlayAll =>
       _setting.get(SettingBoxKey.enablePlayAll, defaultValue: true);
@@ -1371,10 +1445,14 @@ abstract final class Pref {
   );
 
   static FollowOrderType get followOrderType =>
-      FollowOrderType.values[_setting.get(
-        SettingBoxKey.followOrderType,
-        defaultValue: FollowOrderType.def.index,
-      )];
+      _enumAt(
+        FollowOrderType.values,
+        _setting.get(
+          SettingBoxKey.followOrderType,
+          defaultValue: FollowOrderType.def.index,
+        ),
+      ) ??
+      FollowOrderType.def;
 
   static bool get enableImgMenu =>
       _setting.get(SettingBoxKey.enableImgMenu, defaultValue: false);
@@ -1466,7 +1544,10 @@ abstract final class Pref {
 
   static Set<MineTabType> get mineTabs =>
       (_setting.get(SettingBoxKey.mineTabs) as List?)
-          ?.map<MineTabType>((index) => .values[index])
+          ?.map(
+            (index) => index is int ? _enumAt(MineTabType.values, index) : null,
+          )
+          .whereType<MineTabType>()
           .toSet() ??
       MineTabType.kDefault;
 
