@@ -1,0 +1,58 @@
+name: Checks
+
+# The build workflows only compile; they never run a test. Every ContentGuard
+# assertion written so far was therefore checked by a compiler and nothing else.
+# This job is the missing half.
+#
+# It runs on Linux deliberately: the Windows runner would need MSVC to satisfy
+# `objective_c`'s build hook, while the Linux runner only needs the GTK/webkit
+# packages the release job already installs.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - 'lib/**'
+      - 'test/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/checks.yml'
+  pull_request:
+    paths:
+      - 'lib/**'
+      - 'test/**'
+
+jobs:
+  checks:
+    name: analyze + flutter test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev webkit2gtk-4.1 libasound2-dev libmpv-dev elfutils
+        shell: bash
+
+      - name: Setup flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+          cache: true
+
+      - name: Apply Patch
+        shell: pwsh
+        run: lib/scripts/patch.ps1 Linux
+
+      - name: Analyze
+        run: flutter analyze lib test
+
+      - name: Test
+        run: flutter test test/content_guard test/widgets --reporter expanded
