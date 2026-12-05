@@ -121,6 +121,56 @@ class VideoReplyController extends RootReplyController
   @override
   String get aiModelId => Pref.contentGuardAiModel;
 
+  // ===== 判定上下文：标题与简介（切片 1C-5c）=====
+  // 只读页面已经加载好的数据，绝不为判定多发一次请求：拿不到就是 null，
+  // AiBatchRequest 因此省略字段，而不是让判定为上下文付一次网络往返。
+
+  @override
+  String? get aiMediaTitle => _loadedSubjectTitle;
+
+  /// 简介摘要：优先 descV2 的纯文本（desc 为富文本时它是唯一可读的那份），
+  /// 否则退回 desc。两个字段都是这个页面在加载详情时已经取回的。
+  @override
+  String? get aiMediaSummary => _loadedSubjectSummary;
+
+  String? get _loadedSubjectTitle {
+    if (videoCtr.isUgc) {
+      try {
+        return videoCtr.ugcIntroCtr.videoDetail.value.title;
+      } catch (_) {
+        return null;
+      }
+    }
+    try {
+      return videoCtr.pgcIntroCtr.pgcItem.title;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? get _loadedSubjectSummary {
+    if (videoCtr.isUgc) {
+      try {
+        final detail = videoCtr.ugcIntroCtr.videoDetail.value;
+        final descV2 = detail.descV2;
+        if (descV2 != null) {
+          final text = <String>[
+            for (final item in descV2) item.rawText ?? '',
+          ].where((String raw) => raw.isNotEmpty).join(' ');
+          if (text.isNotEmpty) return text;
+        }
+        return detail.desc;
+      } catch (_) {
+        return null;
+      }
+    }
+    try {
+      return videoCtr.pgcIntroCtr.pgcItem.evaluate;
+    } catch (_) {
+      return null;
+    }
+  }
+
   AiVerdictTransport? _aiTransport;
   String? _aiTransportKey;
 

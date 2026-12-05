@@ -44,6 +44,7 @@ import 'package:PiliPlus/services/content_guard/feedback/profile_repository.dart
 import 'package:PiliPlus/services/content_guard/model/account_scope.dart';
 import 'package:PiliPlus/services/content_guard/model/account_scope_adapter.dart'
     show scopeOf;
+import 'package:PiliPlus/services/content_guard/operator/ai/ai_reply_batch_plan.dart';
 import 'package:PiliPlus/services/content_guard/operator/ai/ai_transport.dart';
 import 'package:PiliPlus/services/content_guard/source/ai_verdict_source.dart';
 import 'package:PiliPlus/services/content_guard/storage/content_guard_storage_keys.dart';
@@ -138,6 +139,34 @@ class _DefaultAiController extends TestRootReplyController
   _DefaultAiController({required super.oid, required super.replyType});
 }
 
+/// A controller that supplies the subject context a video page has loaded.
+class _MediaContextController extends TestRootReplyController
+    with ReplyGuardListMixin<MainListReply> {
+  _MediaContextController({
+    required super.oid,
+    required super.replyType,
+    required this.transport,
+    this.title,
+    this.summary,
+  });
+
+  final AiVerdictTransport? transport;
+  final String? title;
+  final String? summary;
+
+  @override
+  AiVerdictTransport? get aiVerdictTransport => transport;
+
+  @override
+  String get aiModelId => 'test-model';
+
+  @override
+  String? get aiMediaTitle => title;
+
+  @override
+  String? get aiMediaSummary => summary;
+}
+
 /// One root comment.
 ///
 /// like/count are left unset on purpose: the planner then sees "unknown
@@ -161,7 +190,7 @@ String _verdictLine(
 
 /// Runs the event loop until the driver's detached passes have finished.
 Future<void> _settle() async {
-  for (var i = 0; i < 5; i++) {
+  for (var i = 0; i < 12; i++) {
     await pumpEventQueue();
   }
 }
@@ -203,8 +232,7 @@ ProfileRepository _profileOf(AccountScope scope) => ProfileRepository(
 );
 
 /// Prefix of the violation namespace, assembled without interpolation.
-final String _violationMarker =
-    '.' + ContentGuardStorageKeys.violations + '.';
+final String _violationMarker = '.' + ContentGuardStorageKeys.violations + '.';
 
 /// Drops the durable namespace while keeping the box-move marker.
 ///
@@ -434,8 +462,9 @@ void main() {
       _reply(id: 1001, message: 'a sharp comment'),
     ]);
 
-    final leaseBefore =
-        leaseController.contentGuardProjection!.forContentId('1001')!;
+    final leaseBefore = leaseController.contentGuardProjection!.forContentId(
+      '1001',
+    )!;
     expect(leaseBefore.isAllowed, isTrue);
 
     // Switching the feature off is the documented way contentGuardLease stops
@@ -471,8 +500,9 @@ void main() {
     final rows = <ReplyInfo>[_reply(id: 3001, message: 'original body')];
     await _commit(editedController, rows);
 
-    final editedBefore =
-        editedController.contentGuardProjection!.forContentId('3001')!;
+    final editedBefore = editedController.contentGuardProjection!.forContentId(
+      '3001',
+    )!;
     expect(editedBefore.isAllowed, isTrue);
 
     // An edit after scheduling: the verdict is about text that is no longer on
@@ -743,8 +773,8 @@ void main() {
     expect(fake.calls, hasLength(1));
     expect(fake.calls.single.rows, hasLength(2));
 
-    // A verdict lands, then the batch ends normally. That end is what leaves the
-    // controller with no in-flight subscription.
+    // A verdict lands, then the batch ends normally. That end is what lets the
+    // queue move on and what leaves the controller with no in-flight batch.
     await fake.emit(0, _verdictLine('r0'));
     expect(controller.guardAiRevision.value, 1);
     await fake.finish(0);
@@ -773,6 +803,193 @@ void main() {
       controller.contentGuardProjection!.forContentId('9102')!.isAllowed,
       isTrue,
     );
+  });
+
+  test('a_page_of_twenty_roots_is_sent_as_twelve_plus_eight', () async {
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'budget', transport: fake);
+    expect(controller.aiGuardEnabled, isTrue);
+    await controller.syncContentGuard();
+
+    // Twenty eligible roots: P0-1's cost model, and the shape a real first page
+    // has. before this fix exactly ONE batch of 12 was ever sent (and it carried
+    // 9 child rows that were then thrown away).
+    final rows = <ReplyInfo>[
+      for (var i = 0; i < 20; i++)
+        _reply(id: 20000 + i, message: 'root number $i'),
+    ];
+    await _commit(controller, rows);
+
+    // The first batch is in flight and NOT cancelled by anything that follows.
+    expect(fake.calls, hasLength(1));
+    expect(fake.calls.single.rows, hasLength(12));
+    expect(fake.hasSubscriber(0), isTrue);
+
+    // Ending it is what lets the second batch start: the driver never overlaps
+    // two batches. Letting the event loop run without finishing the first must
+    // therefore leave the call list at one.
+    await _settle();
+    expect(fake.calls, hasLength(1));
+
+    await fake.finish(0);
+    expect(fake.calls, hasLength(2));
+    expect(fake.calls.last.rows, hasLength(8));
+
+    // Every root judged exactly once: 12 + 8 distinct texts, no repetition and
+    // no gap in the page.
+    final sent = <String>[
+      for (final call in fake.calls)
+        for (final row in call.rows) row.text,
+    ];
+    expect(sent, hasLength(20));
+    expect(sent.toSet(), hasLength(20));
+    expect(sent.toSet(), <String>{
+      for (var i = 0; i < 20; i++) 'root number $i',
+    });
+
+    // The revision's budget is spent and every row carries a mark, so the queue
+    // ends instead of asking for a third batch.
+    await fake.finish(1);
+    await _settle();
+    expect(
+      fake.calls,
+      hasLength(2),
+      reason: 'a page of 20 costs exactly 12 + 8, never a third batch',
+    );
+    expect(fake.calls.first.rows.length + fake.calls.last.rows.length, 20);
+  });
+
+  test('a_long_list_sends_one_batch_per_twelve_rows_and_no_more', () async {
+    // Regression for a guard stated in the wrong unit: 300 roots have a ROW
+    // ceiling of 300, so a batch count compared against it would permit 300
+    // batches. The list is finished here in a fixed number of rounds, which is
+    // itself the assertion - a runaway sender never reaches the end.
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'long-list', transport: fake);
+    expect(controller.aiGuardEnabled, isTrue);
+    await controller.syncContentGuard();
+
+    const int rowCount = 300;
+    await _commit(controller, <ReplyInfo>[
+      for (var i = 0; i < rowCount; i++)
+        _reply(id: 30000 + i, message: 'root number $i'),
+    ]);
+
+    // Finish batches until the queue stops asking for more. Bounded on purpose:
+    // 25 batches is the ceiling, and the loop below allows the empty 26th probe.
+    var guard = 0;
+    while (guard < 40) {
+      if (fake.calls.length <= guard) break;
+      await fake.finish(guard);
+      guard++;
+    }
+
+    expect(fake.calls.length, 25, reason: '300 rows / 12 per batch');
+    expect(
+      fake.calls.length,
+      lessThanOrEqualTo(AiBatchPlan.rowsBudgetFor(rowCount) ~/ 12),
+    );
+    final sent = <String>[
+      for (final call in fake.calls)
+        for (final row in call.rows) row.text,
+    ];
+    expect(sent, hasLength(300));
+    expect(sent.toSet(), hasLength(300));
+    expect(
+      fake.calls.every(
+        (AiBatchRequest call) =>
+            call.rows.length <= AiBatchRequest.maxRowsPerBatch,
+      ),
+      isTrue,
+    );
+    // The queue really ended: nothing is left in flight asking for a 26th batch.
+    expect(fake.hasSubscriber(fake.calls.length - 1), isFalse);
+  });
+
+  test('a_failed_batch_is_not_retried_and_does_not_loop', () async {
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'no-loop', transport: fake);
+    expect(controller.aiGuardEnabled, isTrue);
+    await controller.syncContentGuard();
+    await _commit(controller, <ReplyInfo>[
+      for (var i = 0; i < 20; i++)
+        _reply(id: 21000 + i, message: 'root number $i'),
+    ]);
+
+    expect(fake.calls, hasLength(1));
+
+    // A failure mid-batch: the driver records the code, keeps what already
+    // landed, and stops. It must NOT re-send the unanswered rows in this pass -
+    // a broken endpoint would otherwise be asked again forever.
+    await fake.fail(
+      0,
+      const AiTransportException('transport_down', retryable: false),
+    );
+    expect(controller.guardAiLastFailureCode, 'transport_down');
+    expect(
+      fake.calls,
+      hasLength(1),
+      reason: 'a failed batch must not be retried by the queue',
+    );
+    expect(fake.hasSubscriber(0), isFalse);
+
+    // Nor does a later idle settle re-enter and send the tail.
+    await _settle();
+    expect(fake.calls, hasLength(1));
+  });
+
+  test('media_context_reaches_the_request_when_the_page_has_it', () async {
+    _expectPrefGatesOpen();
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = _MediaContextController(
+      oid: 4321,
+      replyType: 1,
+      transport: fake,
+      title: 'a video title',
+      summary: 'a video summary',
+    );
+    Get.put<_MediaContextController>(controller, tag: 'media-present');
+    addTearDown(() {
+      if (!controller.isClosed) controller.onClose();
+    });
+    await controller.syncContentGuard();
+    await _commit(controller, <ReplyInfo>[
+      _reply(id: 9501, message: 'a sharp comment'),
+    ]);
+
+    expect(fake.calls, hasLength(1));
+    expect(fake.calls.single.mediaTitle, 'a video title');
+    expect(fake.calls.single.mediaSummary, 'a video summary');
+    // The subject text is bounded by the request, not by the caller.
+    expect(
+      fake.calls.single.mediaTitle!.runes.length,
+      lessThanOrEqualTo(AiBatchRequest.mediaTitleMaxLength),
+    );
+    expect(
+      fake.calls.single.mediaSummary!.runes.length,
+      lessThanOrEqualTo(AiBatchRequest.mediaSummaryMaxLength),
+    );
+  });
+
+  test('media_context_is_absent_when_the_page_has_none', () async {
+    _expectPrefGatesOpen();
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    // The base mixin's defaults: no title, no summary. The field must be absent,
+    // never an empty string - a model can tell "unknown subject" from "no text".
+    final controller = bind(tag: 'media-absent', transport: fake);
+    await controller.syncContentGuard();
+    await _commit(controller, <ReplyInfo>[
+      _reply(id: 9601, message: 'a sharp comment'),
+    ]);
+
+    expect(fake.calls, hasLength(1));
+    expect(fake.calls.single.mediaTitle, isNull);
+    expect(fake.calls.single.mediaSummary, isNull);
   });
 
   test('batch_carries_the_stance_summary_when_the_profile_has_atoms', () async {

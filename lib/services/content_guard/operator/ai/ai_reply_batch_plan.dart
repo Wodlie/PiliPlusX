@@ -4,11 +4,25 @@
 /// into [AiPlanThread], and this file only decides which rows go into the batch
 /// and in what order. Controversy reorders the queue; it never edits the list
 /// on screen, never asks for another page and never sends a request.
+///
+/// ## One root comment is one judgement row
+///
+/// A thread contributes exactly its root row and nothing else. Preview children
+/// under it were once emitted as their own rows (`child-of-rN`), which never
+/// worked: a verdict is applied to a ROOT row on screen (see `_aiTargetRow` in
+/// `reply_guard_mixin.dart`, which resolves a batch key back to a list row by
+/// reply id), the key map was filled only for roots, and every child row was
+/// therefore dropped after the request had already paid for it — 9 of 12 slots
+/// in a thread with three children.
+///
+/// Judging a child is a separate increment and needs its own bounded context
+/// field, because `parentText` means the parent comment body and must not be
+/// reused as a judgement target. Until that exists, a child is not a row.
 library;
 
 import 'package:PiliPlus/services/content_guard/operator/ai/ai_transport.dart';
 
-/// One already-loaded root comment and the preview children under it.
+/// One already-loaded root comment.
 ///
 /// Deliberately protobuf-free: the planner takes plain values so it can be
 /// tested without `ReplyInfo`, and so no comment id can travel with a row.
@@ -18,7 +32,6 @@ final class AiPlanThread {
     required this.rootText,
     this.rootLike,
     this.rootReplyCount,
-    this.children = const <AiPlanChild>[],
   });
 
   /// Caller-local key (for example the rpid as text). Never enters a request.
@@ -32,31 +45,9 @@ final class AiPlanThread {
   final int? rootLike;
 
   /// Comment count reported for the thread, or null when `hasCount()` is false.
-  /// This is not [children] length: children are only the preview that happens
-  /// to be loaded.
+  /// This is not the number of children loaded, which is only the preview that
+  /// happens to be on screen.
   final int? rootReplyCount;
-
-  final List<AiPlanChild> children;
-}
-
-/// One already-loaded preview child reply.
-final class AiPlanChild {
-  const AiPlanChild({
-    required this.key,
-    required this.text,
-    this.parentText,
-    this.like,
-  });
-
-  /// Caller-local key (for example the rpid as text). Never enters a request.
-  final String key;
-
-  final String text;
-
-  final String? parentText;
-
-  /// Like count, or null when the field was absent.
-  final int? like;
 }
 
 /// Tunable defaults for [AiBatchPlan.plan].
@@ -64,7 +55,6 @@ final class AiPlanThresholds {
   const AiPlanThresholds({
     this.controversialMinReplies = 10,
     this.controversialLikeDivisor = 4,
-    this.childRowsPerThread = 3,
   });
 
   /// A thread only competes for priority once it has this many replies.
@@ -73,9 +63,17 @@ final class AiPlanThresholds {
   /// Priority needs `like <= replies ~/ divisor`: a busy thread with very few
   /// likes.
   final int controversialLikeDivisor;
+}
 
-  /// Preview children per thread, highest-liked first.
-  final int childRowsPerThread;
+/// One batch a queue should send now, plus what to do afterwards.
+final class AiBatchStep {
+  const AiBatchStep({required this.plan});
+
+  /// Rows to send. Empty means the queue has nothing left to do.
+  final AiBatchPlan plan;
+
+  /// Whether another step may follow this one.
+  bool get hasNext => plan.rows.isNotEmpty;
 }
 
 /// One batch, ready for `AiBatchRequest`, plus the local key map beside it.
@@ -92,23 +90,28 @@ final class AiBatchPlan {
   /// Orders, shapes and truncates one batch.
   ///
   /// Group order is a queue priority, not a rewrite: every thread still
-  /// contributes its root row plus at most
-  /// [AiPlanThresholds.childRowsPerThread] preview children, and the batch is
-  /// cut at [AiBatchRequest.maxRowsPerBatch].
+  /// contributes exactly one row, and the batch is cut at
+  /// [AiBatchRequest.maxRowsPerBatch].
+  ///
+  /// [rowLimit] narrows the batch below [AiBatchRequest.maxRowsPerBatch]; it is
+  /// how a caller continuing a queue spends a per-revision send budget without
+  /// re-planning rows it already sent.
   ///
   /// A short batch ships at its real size. `targetBatchSize` is a target, not a
   /// floor: padding would invent rows the caller has no comment for, and the
-  /// operator never waits for a fuller batch before judging.
+  /// operator never waits for a fuller batch before judging. The caller splits
+  /// larger sets itself, by planning again over the rows it has not sent yet.
   static AiBatchPlan plan(
     List<AiPlanThread> threads, {
     AiPlanThresholds thresholds = const AiPlanThresholds(),
+    int rowLimit = AiBatchRequest.maxRowsPerBatch,
   }) {
     final Set<String> seen = <String>{};
     final List<AiPlanThread> priority = <AiPlanThread>[];
     final List<AiPlanThread> normal = <AiPlanThread>[];
     for (final AiPlanThread thread in threads) {
       // A repeated rootKey is dropped, never merged: merging two loads of one
-      // thread would emit its root row twice under two different ordinals.
+      // thread would emit its row twice under two different ordinals.
       if (!seen.add(thread.rootKey)) continue;
       if (_isControversial(thread, thresholds)) {
         priority.add(thread);
@@ -117,40 +120,20 @@ final class AiBatchPlan {
       }
     }
 
+    // Never wider than the batch the request itself accepts, whatever the caller
+    // asks for: a bigger tail would trip the request's own assertion.
+    final int cap = rowLimit < AiBatchRequest.maxRowsPerBatch
+        ? (rowLimit < 0 ? 0 : rowLimit)
+        : AiBatchRequest.maxRowsPerBatch;
     final List<AiBatchRow> rows = <AiBatchRow>[];
     final Map<String, String> keyOfRow = <String, String>{};
-    final int childLimit = thresholds.childRowsPerThread > 0
-        ? thresholds.childRowsPerThread
-        : 0;
     for (final AiPlanThread thread in <AiPlanThread>[...priority, ...normal]) {
-      if (rows.length >= AiBatchRequest.maxRowsPerBatch) break;
-      final String rootRowId = _rowIdFor(rows.length);
+      if (rows.length >= cap) break;
+      final String rowId = _rowIdFor(rows.length);
       rows.add(
-        AiBatchRow(
-          rowId: rootRowId,
-          text: thread.rootText,
-          threadHint: _rootHint,
-        ),
+        AiBatchRow(rowId: rowId, text: thread.rootText, threadHint: _rootHint),
       );
-      keyOfRow[rootRowId] = thread.rootKey;
-      for (final AiPlanChild child in _topChildren(
-        thread.children,
-        childLimit,
-      )) {
-        if (rows.length >= AiBatchRequest.maxRowsPerBatch) break;
-        final String childRowId = _rowIdFor(rows.length);
-        rows.add(
-          AiBatchRow(
-            rowId: childRowId,
-            text: child.text,
-            parentText: child.parentText,
-            // The hint carries this root's *batch-local* id, because a real
-            // parent rpid would hand a platform identifier to a third party.
-            threadHint: 'child-of-$rootRowId',
-          ),
-        );
-        keyOfRow[childRowId] = child.key;
-      }
+      keyOfRow[rowId] = thread.rootKey;
     }
 
     // Empty input falls through to the same return: no rows, no keys, no throw.
@@ -159,6 +142,54 @@ final class AiBatchPlan {
       keyOfRow: Map<String, String>.unmodifiable(keyOfRow),
     );
   }
+
+  /// Rows one list revision may send in total.
+  ///
+  /// Enough for one batch per [AiBatchRequest.maxRowsPerBatch] worth of rows,
+  /// rounded up: a page of 20 eligible roots therefore costs `12 + 8` and stops,
+  /// while a longer list may plan as many batches as its own rows justify. The
+  /// caller holds this number against what it has already sent, which is what
+  /// makes a redraw of the same revision unable to raise it.
+  static int rowsBudgetFor(int rowCount) {
+    if (rowCount < 1) return 0;
+    const int size = AiBatchRequest.maxRowsPerBatch;
+    return ((rowCount + size - 1) ~/ size) * size;
+  }
+
+  /// One scheduling step of a queue driving a whole list revision.
+  ///
+  /// The queue's decisions are pure arithmetic on the list, so they live here
+  /// rather than in the controller: [rowsBudgetFor] says how many rows the
+  /// revision may ever send, [sentRows] says how many it already has, and this
+  /// turns the difference into exactly one batch plus the one fact the caller
+  /// cannot derive - whether another step could still plan anything.
+  static AiBatchStep nextStep(
+    List<AiPlanThread> candidates, {
+    required int rowsInList,
+    required int sentRows,
+    AiPlanThresholds thresholds = const AiPlanThresholds(),
+  }) {
+    final int remaining = rowsBudgetFor(rowsInList) - sentRows;
+    // A spent budget is terminal for this revision, not a reason to send a
+    // one-row tail: the rows left over were already judged as far as this
+    // revision may judge them.
+    if (remaining < 1) return const AiBatchStep(plan: AiBatchPlan.empty);
+    final AiBatchPlan plan = AiBatchPlan.plan(
+      candidates,
+      thresholds: thresholds,
+      rowLimit: remaining,
+    );
+    // Nothing plannable means the queue is done: re-planning the same candidates
+    // would return the same empty plan forever.
+    if (plan.rows.isEmpty) return const AiBatchStep(plan: AiBatchPlan.empty);
+    return AiBatchStep(plan: plan);
+  }
+
+  /// A plan with no rows and no keys.
+  static const AiBatchPlan empty = AiBatchPlan(
+    rows: <AiBatchRow>[],
+    keyOfRow: <String, String>{},
+  );
 
   static const String _rootHint = 'root';
 
@@ -191,33 +222,5 @@ final class AiBatchPlan {
     // simply promote nothing.
     if (divisor < 1) return false;
     return likes <= replies ~/ divisor;
-  }
-
-  /// The highest-liked children, input order kept on ties.
-  ///
-  /// Missing `like` sorts last, below every reported value including zero. The
-  /// index tie-break makes the order total, so it does not depend on
-  /// `List.sort` being stable — it is not.
-  static List<AiPlanChild> _topChildren(
-    List<AiPlanChild> children,
-    int limit,
-  ) {
-    if (limit < 1 || children.isEmpty) return const <AiPlanChild>[];
-    final List<int> order = List<int>.generate(children.length, (int i) => i);
-    order.sort((int a, int b) {
-      final int? likeA = children[a].like;
-      final int? likeB = children[b].like;
-      if (likeA == null && likeB == null) return a.compareTo(b);
-      if (likeA == null) return 1;
-      if (likeB == null) return -1;
-      final int byLike = likeB.compareTo(likeA);
-      return byLike != 0 ? byLike : a.compareTo(b);
-    });
-    final List<AiPlanChild> top = <AiPlanChild>[];
-    for (final int index in order) {
-      if (top.length >= limit) break;
-      top.add(children[index]);
-    }
-    return top;
   }
 }

@@ -97,6 +97,7 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
   bool _guardAiOptIn = false;
   String _guardAiEndpoint = '';
   String _guardAiModel = '';
+
   /// Card document fingerprint the live assembly was built from.
   ///
   /// A user card is part of the rule set, so editing one has to be able to
@@ -119,6 +120,21 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
 
   /// Model id this list judges with; empty while no transport is wired.
   String get aiModelId => '';
+
+  /// Title text of the subject this list belongs to, or null.
+  ///
+  /// Null is both this mixin's default and the honest answer for the list types
+  /// that have no subject of their own (the main reply list, the dynamics list).
+  /// A caller that already holds the title supplies it; nothing is fetched here
+  /// to obtain one, because judging a comment never justifies another request.
+  String? get aiMediaTitle => null;
+
+  /// Bounded description text of the same subject, or null.
+  ///
+  /// Same contract as [aiMediaTitle]: read from data the page already loaded, or
+  /// absent. The batch clamps it, so a long description costs a documented
+  /// truncation rather than an unbounded payload.
+  String? get aiMediaSummary => null;
 
   /// Whether the AI pass may run for this list at all.
   ///
@@ -154,6 +170,46 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
   Object? _aiBatchToken;
 
   StreamSubscription<AiCallResult>? _aiSubscription;
+
+  /// Completes when the batch in flight stops reaching this list.
+  ///
+  /// A cancelled subscription never delivers `onDone`, so a queue waiting for its
+  /// batch to end would otherwise wait forever for a batch it aborted on purpose.
+  Completer<void>? _aiBatchDone;
+
+  /// Whether this list's AI queue is already driving a batch.
+  ///
+  /// The queue is the single-flight guard: a schedule arriving while it runs
+  /// adds candidates to the next plan instead of cancelling the request already
+  /// on the wire.
+  bool _aiQueueRunning = false;
+
+  /// Set by a schedule that arrived while the queue was running.
+  ///
+  /// Turns that call into one more look at the list after the current plan runs
+  /// out, instead of a second concurrent queue.
+  bool _aiQueueWake = false;
+
+  /// Whether the batch in flight reported an [AiCallFailure].
+  ///
+  /// A failure is a stream ITEM, not an exception (see the operator), so it can
+  /// only be detected here.
+  bool _aiBatchFailed = false;
+
+  /// List revision the send budget below describes.
+  int _aiBudgetGeneration = -1;
+
+  /// How many rows this list revision may send in total, and how many it has.
+  ///
+  /// Taken from the list on screen (one batch per `maxRowsPerBatch` worth of
+  /// rows, rounded up), never from a fixed batch count, and it grows only when
+  /// the list itself grows — a redraw of the same revision cannot raise it.
+  ///
+  /// This is a ceiling, not a prediction. A page of 20 eligible roots has a
+  /// budget of 24, and the queue stops after `12 + 8` only because there are no
+  /// more candidates left to plan — not because the budget ran out.
+  int _aiRowsBudget = 0;
+  int _aiRowsSent = 0;
 
   /// Payload revision each row was put in a batch for.
   ///
@@ -606,10 +662,16 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     unawaited(_scheduleAiVerdicts());
   }
 
-  /// Starts one AI batch over the rows that are statically decided and unsent.
+  /// Starts AI judging for the rows of this list.
   ///
   /// Detached and never awaited by the caller: the point is that the list stays
   /// usable while the model answers.
+  ///
+  /// A call that arrives while the queue is running does not cancel anything and
+  /// does not queue a second request: it only asks the running loop to look at
+  /// the list again. That single rule is what lets an append and a streaming
+  /// batch coexist — the appended rows become candidates of the NEXT plan, and
+  /// the batch already on the wire is left to finish.
   Future<void> _scheduleAiVerdicts() async {
     // The single gate every AI path passes through. With no transport - the
     // production state of this slice - this returns before building anything.
@@ -619,18 +681,68 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     final lease = contentGuardLease;
     if (transport == null || guard == null || lease == null) return;
     if (isClosed) return;
+    if (guard.rows == null) return;
+    await _runAiBatchQueue();
+  }
+
+  /// Drives one batch at a time until the list has nothing left to send.
+  ///
+  /// Batches never overlap: [_sendNextAiBatch] returns only after the batch's
+  /// stream ended AND the apply chain drained, so the next plan is built on a
+  /// list that already holds every verdict the previous batch produced.
+  Future<void> _runAiBatchQueue() async {
+    if (_aiQueueRunning) {
+      // Not a cancellation and not a second request: a schedule arriving while
+      // the queue runs means rows may have been added since the running loop last
+      // planned, so it is asked to look at the list once more. Dropping the call
+      // instead would lose exactly the appended row this pass exists for.
+      _aiQueueWake = true;
+      return;
+    }
+    _aiQueueRunning = true;
+    try {
+      do {
+        _aiQueueWake = false;
+        while (!isClosed && await _sendNextAiBatch()) {}
+      } while (_aiQueueWake && !isClosed);
+    } finally {
+      _aiQueueRunning = false;
+    }
+  }
+
+  /// Builds, sends and drains one batch. Returns whether another one may follow.
+  ///
+  /// False is "this queue is finished", not an error: nothing was plannable, so
+  /// re-planning the same list would produce the same empty plan. A failed batch
+  /// answers false too — the failure item is data, and rows it did not answer for
+  /// are re-judged by the next schedule, never by a retry loop here.
+  Future<bool> _sendNextAiBatch() async {
+    // Re-read on every batch: the user may close the AI switch, or the whole
+    // feature, while a batch is streaming and before the next one is built.
+    if (!Pref.contentGuardEnabled || !Pref.contentGuardAiEnabled) return false;
+    if (isClosed) return false;
+    final transport = aiVerdictTransport;
+    final modelId = aiModelId;
+    final guard = _guardState;
+    final lease = contentGuardLease;
+    if (transport == null ||
+        modelId.isEmpty ||
+        guard == null ||
+        lease == null) {
+      return false;
+    }
     final rows = guard.rows;
-    if (rows == null) return;
+    if (rows == null) return false;
     final generation = guard.generation;
-    // A new schedule supersedes the previous batch: two batches racing over the
-    // same rows could apply out of order.
-    _cancelAiSubscription();
 
     final versions = <String, String>{};
     final threads = <AiPlanThread>[];
     for (final row in rows) {
       final input = guardInputOf(row);
-      versions[input.contentId] = input.contentVersion;
+      final text = row.content.message;
+      // The batch payload does not collapse its text, so a blank body would
+      // reach the model as a real row. Dropped here, never by the planner.
+      if (text.trim().isEmpty) continue;
       // Only a statically decided row has a verdict to refine.
       if (!guard.isDecided(input.contentId, input.contentVersion)) continue;
       // Deduplicated within ONE list revision: a row already sent in a batch of
@@ -640,60 +752,73 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
       // judgement's lifetime is exactly one generation - once it moves, the row
       // must be re-judged or it would keep a verdict whose presentation is gone.
       final String mark = generation.toString() + '|' + input.contentVersion;
-      if (_guardAiScheduledVersions[input.contentId] == mark) {
-        continue;
-      }
-      final text = row.content.message;
-      // The batch payload does not collapse its text, so a blank body would
-      // reach the model as a real row. Dropped here, never by the planner.
-      if (text.trim().isEmpty) continue;
+      if (_guardAiScheduledVersions[input.contentId] == mark) continue;
+      versions[input.contentId] = input.contentVersion;
       threads.add(
         AiPlanThread(
-          rootKey: row.id.toString(),
+          rootKey: input.contentId,
           rootText: text,
           rootLike: row.hasLike() ? row.like.toInt() : null,
           rootReplyCount: row.hasCount() ? row.count.toInt() : null,
-          children: <AiPlanChild>[
-            // Same blank-body rule as the root: a preview child with no text is
-            // a row the model would be asked to judge with nothing to read.
-            for (final reply in row.replies)
-              if (reply.content.message.trim().isNotEmpty)
-                AiPlanChild(
-                  key: reply.id.toString(),
-                  text: reply.content.message,
-                  parentText: null,
-                  like: reply.hasLike() ? reply.like.toInt() : null,
-                ),
-          ],
         ),
       );
     }
+    if (threads.isEmpty) return false;
+
+    // Budget is a property of the list revision, not of this loop: for a page of
+    // 20 eligible roots it is 24 (one batch per twelve rows, rounded up), so the
+    // queue stops after 12 + 8 because it runs out of candidates, not because it
+    // runs out of budget. A redraw of the same revision cannot raise either
+    // number; only a longer list can, and only by its own growth.
+    final int budget = AiBatchPlan.rowsBudgetFor(rows.length);
+    if (_aiBudgetGeneration != generation) {
+      _aiBudgetGeneration = generation;
+      _aiRowsBudget = budget;
+      _aiRowsSent = 0;
+    } else if (budget > _aiRowsBudget) {
+      _aiRowsBudget = budget;
+    }
+    // Same unit and same condition [AiBatchPlan.nextStep] applies internally
+    // (`rowsBudgetFor(...) - sentRows < 1`). Restated here so the spent budget is
+    // visible at the one place that owns it, and so a future change that loosens
+    // the planner cannot turn this loop into an unbounded sender.
+    if (_aiRowsSent >= _aiRowsBudget) return false;
 
     // Batch size is the planner's decision, never a size helper: a helper that
     // floors at 1 would turn an empty plan into a one-row batch and then trip the
     // request's non-empty assertion.
-    final plan = AiBatchPlan.plan(threads);
-    if (plan.rows.isEmpty) return;
+    final plan = AiBatchPlan.nextStep(
+      threads,
+      rowsInList: rows.length,
+      sentRows: _aiRowsSent,
+    ).plan;
+    if (plan.rows.isEmpty) return false;
     final token = Object();
     _aiBatchToken = token;
+    // Stamped BEFORE the request, so a row is never planned twice while the
+    // batch carrying it is still on the wire.
     for (final key in plan.keyOfRow.values) {
       final version = versions[key];
-      // Stamped with the generation this batch belongs to: the read side of this
-      // map is the row loop at the top of _scheduleAiVerdicts.
       if (version != null) {
+        // The read side of this map is the row loop above.
         _guardAiScheduledVersions[key] = generation.toString() + '|' + version;
       }
     }
-    // Stance only: this list has no reliable subject title, and an absent field
-    // is better than a wrong one.
+    _aiRowsSent += plan.rows.length;
+
     final request = AiBatchRequest(
       rows: plan.rows,
+      mediaTitle: aiMediaTitle,
+      mediaSummary: aiMediaSummary,
       stance: _aiStanceSummary(),
     );
     final operator = AiReplyFilterOperator(
       transport: transport,
-      modelId: aiModelId,
+      modelId: modelId,
     );
+    final done = Completer<void>();
+    _aiBatchDone = done;
+    _aiBatchFailed = false;
     StreamSubscription<AiCallResult>? subscription;
     subscription = operator
         .streamVerdicts(
@@ -705,28 +830,55 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
               !isClosed &&
               identical(contentGuardLease, lease) &&
               guard.generation == generation &&
-              Pref.contentGuardEnabled,
+              Pref.contentGuardEnabled &&
+              Pref.contentGuardAiEnabled,
         )
         .listen(
           (item) {
+            if (item is AiCallFailure) _aiBatchFailed = true;
             // Serialized: a verdict is applied before the next one is read, so a
             // late result for the same row cannot overwrite an earlier one.
-            _aiSerialChain = _aiSerialChain.then(
-              (_) => _applyAiVerdict(
-                item,
-                token: token,
-                lease: lease,
-                generation: generation,
-                account: _boundAccount,
-                keyOfRow: plan.keyOfRow,
-                versions: versions,
-              ),
-            );
+            //
+            // The chain is kept healthy on purpose: a rejected entry would make
+            // EVERY later apply skip, and this queue now awaits the chain, so one
+            // bad verdict would also stop the pass for the rest of the revision.
+            _aiSerialChain = _aiSerialChain
+                .then(
+                  (_) => _applyAiVerdict(
+                    item,
+                    token: token,
+                    lease: lease,
+                    generation: generation,
+                    account: _boundAccount,
+                    keyOfRow: plan.keyOfRow,
+                    versions: versions,
+                  ),
+                )
+                .catchError((Object _) {});
           },
-          onError: (Object _) => _dropAiSubscription(subscription),
-          onDone: () => _dropAiSubscription(subscription),
+          onError: (Object _) => _finishAiBatch(subscription, done),
+          onDone: () => _finishAiBatch(subscription, done),
         );
-    _aiSubscription = subscription;
+    // A listen() that settled synchronously has already cleared the completer:
+    // keeping its dead subscription would leave the cancel path cancelling a
+    // stream nobody is waiting for.
+    if (!done.isCompleted) _aiSubscription = subscription;
+    await done.future;
+    // Waiting for the stream is not enough: the last verdict may still be
+    // sitting on the apply chain, and the next plan must see the row it writes.
+    await _aiSerialChain;
+    // A failed batch ends the queue for this revision: the rows it never
+    // answered for keep their "already scheduled" marks, so no re-plan can pick
+    // them up - which is what keeps a broken endpoint from being asked twice.
+    if (_aiBatchFailed) return false;
+    // The batch may have ended because the list moved under it: a replacement, an
+    // account switch, the AI switch closing or the page closing all cancel it and
+    // all release the wait above. Continuing would send a batch for a list that
+    // no longer exists - the new revision schedules its own pass.
+    if (isClosed) return false;
+    if (!identical(contentGuardLease, lease)) return false;
+    if (guard.generation != generation) return false;
+    return true;
   }
 
   /// Stance summary to send with the batch, or null when it cannot be read.
@@ -757,12 +909,36 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     }
   }
 
-  /// Forgets the finished subscription, keeping the batch token.
+  /// Ends this batch's turn: forgets the subscription and releases the queue.
   ///
   /// The token is NOT cleared here: a result already queued on the serial chain
   /// still belongs to this batch and must be allowed to land.
-  void _dropAiSubscription(StreamSubscription<AiCallResult>? subscription) {
+  ///
+  /// Both `onDone` and `onError` land here. A failed batch is not retried: the
+  /// rows it never answered for keep their "already scheduled" marks, so they
+  /// are not re-planned in this revision - they stay pending until the next
+  /// schedule, which is what keeps a broken endpoint from looping.
+  void _finishAiBatch(
+    StreamSubscription<AiCallResult>? subscription,
+    Completer<void> done,
+  ) {
     if (identical(_aiSubscription, subscription)) _aiSubscription = null;
+    // Only its OWN batch's wait is released: a late callback from a subscription
+    // that was cancelled or superseded must not wake the batch in flight. Keyed
+    // by the completer rather than by the subscription because this can run
+    // before [_aiSubscription] is assigned, when listen() settles immediately.
+    if (!identical(_aiBatchDone, done)) return;
+    _aiBatchDone = null;
+    if (!done.isCompleted) done.complete();
+  }
+
+  /// Releases whoever is waiting for the batch in flight to stop reaching this
+  /// list. Called by the cancel path, which never sees an `onDone`.
+  void _completeAiBatchWait() {
+    final done = _aiBatchDone;
+    _aiBatchDone = null;
+    if (done == null || done.isCompleted) return;
+    done.complete();
   }
 
   /// Cancels the batch in flight. Every caller that invalidates the list uses
@@ -771,6 +947,9 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     _aiBatchToken = null;
     final subscription = _aiSubscription;
     _aiSubscription = null;
+    // A cancelled subscription never delivers onDone, so the queue waiting for it
+    // must be released here or it would hold this list's AI pass forever.
+    _completeAiBatchWait();
     // Nothing was in flight: the per-row marks still describe rows that were
     // never judged, so they must survive - clearing unconditionally would make
     // the dedupe in _scheduleAiVerdicts dead code, because every schedule calls

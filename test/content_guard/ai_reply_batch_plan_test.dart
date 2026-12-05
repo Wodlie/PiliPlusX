@@ -7,34 +7,15 @@ AiPlanThread _thread(
   required String text,
   int? like,
   int? replies,
-  List<AiPlanChild> children = const <AiPlanChild>[],
 }) => AiPlanThread(
   rootKey: key,
   rootText: text,
   rootLike: like,
   rootReplyCount: replies,
-  children: children,
 );
 
-AiPlanChild _child(
-  String key, {
-  required String text,
-  int? like,
-  String? parentText,
-}) => AiPlanChild(
-  key: key,
-  text: text,
-  like: like,
-  parentText: parentText,
-);
-
-List<String> _rootTexts(AiBatchPlan plan) => <String>[
-  for (final AiBatchRow row in plan.rows)
-    if (row.threadHint == 'root') row.text,
-];
-
-List<String> _hints(AiBatchPlan plan) => <String>[
-  for (final AiBatchRow row in plan.rows) row.threadHint ?? '<none>',
+List<String> _texts(AiBatchPlan plan) => <String>[
+  for (final AiBatchRow row in plan.rows) row.text,
 ];
 
 void main() {
@@ -47,14 +28,14 @@ void main() {
       ]);
 
       // Priority reorders the queue; it neither drops nor rewrites a thread.
-      expect(_rootTexts(plan), <String>[
+      expect(_texts(plan), <String>[
         'busy and ignored',
         'plain one',
         'plain two',
       ]);
       expect(plan.rows, hasLength(3));
       expect(plan.keyOfRow.values, containsAll(<String>['100', '200', '300']));
-      expect(_rootTexts(plan).toSet(), hasLength(3));
+      expect(_texts(plan).toSet(), hasLength(3));
     });
 
     test('missing_like_does_not_trigger_priority', () {
@@ -64,7 +45,7 @@ void main() {
       ]);
 
       // A missing like count is unknown engagement, not zero engagement.
-      expect(_rootTexts(plan), <String>['quiet and busy', 'like not reported']);
+      expect(_texts(plan), <String>['quiet and busy', 'like not reported']);
     });
 
     test('missing_reply_count_does_not_trigger_priority', () {
@@ -73,10 +54,7 @@ void main() {
         _thread('200', text: 'quiet and busy', like: 1, replies: 40),
       ]);
 
-      expect(
-        _rootTexts(plan),
-        <String>['quiet and busy', 'count not reported'],
-      );
+      expect(_texts(plan), <String>['quiet and busy', 'count not reported']);
     });
 
     test('like_boundary_uses_integer_division', () {
@@ -89,7 +67,7 @@ void main() {
       ]);
 
       // Priority group keeps its own input order; so does the normal group.
-      expect(_rootTexts(plan), <String>[
+      expect(_texts(plan), <String>[
         'like zero',
         'like two',
         'like three',
@@ -106,44 +84,37 @@ void main() {
         thresholds: const AiPlanThresholds(controversialMinReplies: 10),
       );
 
-      expect(_rootTexts(plan), <String>['ten replies', 'nine replies']);
+      expect(_texts(plan), <String>['ten replies', 'nine replies']);
     });
   });
 
-  group('AiBatchPlan.plan — rows and ordinals', () {
+  group('AiBatchPlan.plan — one root comment, one row', () {
     test('batch_uses_only_local_ordinals_and_never_pads', () {
       final AiBatchPlan plan = AiBatchPlan.plan(<AiPlanThread>[
-        _thread(
-          '100',
-          text: 'a',
-          children: <AiPlanChild>[_child('101', text: 'a child')],
-        ),
-        _thread(
-          '200',
-          text: 'b',
-          children: <AiPlanChild>[_child('201', text: 'b child')],
-        ),
-        _thread(
-          '300',
-          text: 'c',
-          children: <AiPlanChild>[_child('301', text: 'c child')],
-        ),
+        _thread('100', text: 'a'),
+        _thread('200', text: 'b'),
+        _thread('300', text: 'c'),
       ]);
 
-      expect(plan.rows, hasLength(6));
+      expect(plan.rows, hasLength(3));
       expect(
         plan.rows.map((AiBatchRow row) => row.rowId).toList(),
-        <String>['r0', 'r1', 'r2', 'r3', 'r4', 'r5'],
+        <String>['r0', 'r1', 'r2'],
       );
-      // Fewer than AiBatchRequest.targetBatchSize, and not one placeholder row.
+      // Fewer than `AiBatchRequest.targetBatchSize`, and not one placeholder row.
       expect(AiBatchRequest.targetBatchSize, 8);
       expect(
         plan.rows.where((AiBatchRow row) => row.text.trim().isEmpty),
         isEmpty,
       );
+      // The structural hint stays 'root': no child rows exist any more.
+      expect(
+        plan.rows.map((AiBatchRow row) => row.threadHint).toSet(),
+        <String>{'root'},
+      );
     });
 
-    test('row_cap_and_stable_order', () {
+    test('twenty_threads_yield_exactly_twelve_rows', () {
       final List<AiPlanThread> threads = <AiPlanThread>[
         for (var i = 0; i < 20; i++)
           _thread(
@@ -151,7 +122,6 @@ void main() {
             text: 'root $i',
             like: (i == 3 || i == 13) ? 0 : 50,
             replies: 12,
-            children: <AiPlanChild>[_child('$i-c', text: 'child $i')],
           ),
       ];
 
@@ -160,126 +130,35 @@ void main() {
       expect(plan.rows, hasLength(AiBatchRequest.maxRowsPerBatch));
       // Controversial threads first (input order kept), then the rest in input
       // order; the cap cuts the tail rather than throwing.
-      expect(_rootTexts(plan), <String>[
+      expect(_texts(plan), <String>[
         'root 3',
         'root 13',
         'root 0',
         'root 1',
         'root 2',
         'root 4',
-      ]);
-      expect(_hints(plan), <String>[
-        'root',
-        'child-of-r0',
-        'root',
-        'child-of-r2',
-        'root',
-        'child-of-r4',
-        'root',
-        'child-of-r6',
-        'root',
-        'child-of-r8',
-        'root',
-        'child-of-r10',
+        'root 5',
+        'root 6',
+        'root 7',
+        'root 8',
+        'root 9',
+        'root 10',
       ]);
       expect(plan.keyOfRow, hasLength(12));
+      // Every key is a root key: the map is the caller's plan for the NEXT batch.
+      expect(plan.keyOfRow.values, everyElement(matches(RegExp(r'^[0-9]+$'))));
     });
 
-    test('six_threads_yield_exactly_twelve_rows', () {
+    test('a_thread_emits_exactly_one_row', () {
       final AiBatchPlan plan = AiBatchPlan.plan(<AiPlanThread>[
-        for (var i = 0; i < 6; i++)
-          _thread(
-            '$i',
-            text: 'root $i',
-            children: <AiPlanChild>[_child('$i-c', text: 'child $i')],
-          ),
+        _thread('100', text: 'root text', like: 0, replies: 12),
       ]);
 
-      expect(plan.rows, hasLength(12));
-      expect(plan.keyOfRow, hasLength(12));
-    });
-
-    test('a_thread_emits_one_root_row_plus_its_best_children', () {
-      final AiBatchPlan plan = AiBatchPlan.plan(<AiPlanThread>[
-        _thread(
-          '100',
-          text: 'root text',
-          children: <AiPlanChild>[
-            _child('c1', text: 'low', like: 1),
-            _child('c2', text: 'top', like: 9, parentText: 'root text'),
-            _child('c3', text: 'mid', like: 4),
-            _child('c4', text: 'unknown', like: null),
-          ],
-        ),
-      ]);
-
-      expect(plan.rows, hasLength(4)); // 1 root + childRowsPerThread (3)
-      expect(_hints(plan), <String>[
-        'root',
-        'child-of-r0',
-        'child-of-r0',
-        'child-of-r0',
-      ]);
-      expect(
-        plan.rows.map((AiBatchRow row) => row.text).toList(),
-        <String>['root text', 'top', 'mid', 'low'],
-      );
-      expect(plan.rows[1].parentText, 'root text');
-      expect(plan.rows[2].parentText, isNull);
-    });
-
-    test('child_hint_points_at_its_own_root_ordinal', () {
-      final AiBatchPlan plan = AiBatchPlan.plan(<AiPlanThread>[
-        _thread(
-          '100',
-          text: 'first',
-          children: <AiPlanChild>[_child('101', text: 'first child')],
-        ),
-        _thread(
-          '200',
-          text: 'second',
-          children: <AiPlanChild>[_child('201', text: 'second child')],
-        ),
-      ]);
-
-      expect(_hints(plan), <String>[
-        'root',
-        'child-of-r0',
-        'root',
-        'child-of-r2',
-      ]);
-    });
-
-    test('child_selection_keeps_input_order_on_equal_likes', () {
-      final AiBatchPlan plan = AiBatchPlan.plan(
-        <AiPlanThread>[
-          _thread(
-            '100',
-            text: 'root text',
-            children: <AiPlanChild>[
-              _child('c1', text: 'tie first', like: 5),
-              _child('c2', text: 'null first', like: null),
-              _child('c3', text: 'tie second', like: 5),
-              _child('c4', text: 'null second', like: null),
-              _child('c5', text: 'leader', like: 7),
-            ],
-          ),
-        ],
-        thresholds: const AiPlanThresholds(childRowsPerThread: 4),
-      );
-
-      // like desc, null last, ties in input order.
-      expect(
-        plan.rows.map((AiBatchRow row) => row.text).toList(),
-        <String>[
-          'root text',
-          'leader',
-          'tie first',
-          'tie second',
-          'null first',
-        ],
-      );
-      expect(plan.rows, hasLength(5)); // limit 4 children applied
+      expect(plan.rows, hasLength(1));
+      expect(plan.rows.single.text, 'root text');
+      expect(plan.rows.single.parentText, isNull);
+      expect(plan.rows.single.threadHint, 'root');
+      expect(plan.keyOfRow, <String, String>{'r0': '100'});
     });
 
     test('empty_input_is_empty_plan', () {
@@ -290,44 +169,224 @@ void main() {
     });
 
     test('duplicate_root_kept_once', () {
-      final AiPlanThread first = _thread(
-        '100',
-        text: 'kept',
-        like: 0,
-        replies: 12,
-        children: <AiPlanChild>[_child('101', text: 'kept child')],
-      );
-      final AiPlanThread second = _thread('200', text: 'other');
       final AiBatchPlan plan = AiBatchPlan.plan(<AiPlanThread>[
-        first,
-        second,
-        _thread(
-          '100',
-          text: 'dropped reload',
-          children: <AiPlanChild>[_child('102', text: 'dropped child')],
-        ),
+        _thread('100', text: 'kept', like: 0, replies: 12),
+        _thread('200', text: 'other'),
+        _thread('100', text: 'dropped reload'),
       ]);
 
-      expect(plan.rows, hasLength(3));
-      expect(_rootTexts(plan), <String>['kept', 'other']);
+      expect(plan.rows, hasLength(2));
+      expect(_texts(plan), <String>['kept', 'other']);
       expect(
         plan.keyOfRow.values.where((String key) => key == '100'),
         hasLength(1),
       );
-      expect(plan.keyOfRow.values, isNot(contains('102')));
+    });
+  });
+
+  group('AiBatchPlan — per-revision send budget', () {
+    test('rows_budget_is_one_batch_per_twelve_rows', () {
+      expect(AiBatchPlan.rowsBudgetFor(0), 0);
+      expect(AiBatchPlan.rowsBudgetFor(1), 12);
+      expect(AiBatchPlan.rowsBudgetFor(12), 12);
+      expect(AiBatchPlan.rowsBudgetFor(13), 24);
+      expect(AiBatchPlan.rowsBudgetFor(20), 24);
+      expect(AiBatchPlan.rowsBudgetFor(24), 24);
+      expect(AiBatchPlan.rowsBudgetFor(25), 36);
+    });
+
+    test('twenty_roots_queue_as_twelve_then_eight', () {
+      // The driver's loop, driven with the real decision function: candidates in,
+      // batches out, nothing re-sent, and the revision's budget is what stops it.
+      final List<AiPlanThread> threads = <AiPlanThread>[
+        for (var i = 0; i < 20; i++) _thread('k$i', text: 'body $i'),
+      ];
+      final Set<String> sent = <String>{};
+      final List<int> sizes = <int>[];
+      var rowsSent = 0;
+      while (true) {
+        final AiBatchStep step = AiBatchPlan.nextStep(
+          <AiPlanThread>[
+            for (final AiPlanThread thread in threads)
+              if (!sent.contains(thread.rootKey)) thread,
+          ],
+          rowsInList: threads.length,
+          sentRows: rowsSent,
+        );
+        if (!step.hasNext) break;
+        sent.addAll(step.plan.keyOfRow.values);
+        rowsSent += step.plan.rows.length;
+        sizes.add(step.plan.rows.length);
+      }
+
+      expect(sizes, <int>[12, 8]);
+      expect(sent, hasLength(20));
+      // The batch ordinals restart per batch, so the key map never collides.
+      expect(rowsSent, 20);
+    });
+
+    test('three_hundred_roots_queue_as_twentyfive_full_batches', () {
+      // A long list is where a budget guard stated in the wrong unit hides: with
+      // 300 rows the ceiling is 300 ROWS (25 full batches), and a guard that
+      // compared a BATCH COUNT against it would allow 300 batches without ever
+      // firing. Driven here through the same decision function and the same
+      // same-unit ceiling the controller applies at its loop head.
+      const int rowCount = 300;
+      final List<AiPlanThread> threads = <AiPlanThread>[
+        for (var i = 0; i < rowCount; i++) _thread('k$i', text: 'body $i'),
+      ];
+      final Set<String> sent = <String>{};
+      final List<int> sizes = <int>[];
+      var rowsSent = 0;
+      final int budget = AiBatchPlan.rowsBudgetFor(rowCount);
+      expect(budget, 300, reason: 'ceil(300 / 12) * 12');
+
+      while (true) {
+        if (rowsSent >= budget) break;
+        final AiBatchStep step = AiBatchPlan.nextStep(
+          <AiPlanThread>[
+            for (final AiPlanThread thread in threads)
+              if (!sent.contains(thread.rootKey)) thread,
+          ],
+          rowsInList: rowCount,
+          sentRows: rowsSent,
+        );
+        if (!step.hasNext) break;
+        sent.addAll(step.plan.keyOfRow.values);
+        rowsSent += step.plan.rows.length;
+        sizes.add(step.plan.rows.length);
+        // A runaway loop must fail here, not in the runner's timeout.
+        expect(sizes, hasLength(lessThanOrEqualTo(25)));
+      }
+
+      expect(sizes, hasLength(25));
+      expect(rowsSent, 300);
+      expect(rowsSent, lessThanOrEqualTo(budget));
+      expect(sent, hasLength(300));
+      expect(
+        sizes.every((int size) => size == AiBatchRequest.maxRowsPerBatch),
+        isTrue,
+      );
+    });
+
+    test('a_cap_below_the_batch_maximum_is_honoured', () {
+      final AiBatchPlan plan = AiBatchPlan.plan(<AiPlanThread>[
+        for (var i = 0; i < 20; i++) _thread('$i', text: 'root $i'),
+      ], rowLimit: 8);
+
+      expect(plan.rows, hasLength(8));
+      expect(plan.keyOfRow.keys.toList(), <String>[
+        'r0',
+        'r1',
+        'r2',
+        'r3',
+        'r4',
+        'r5',
+        'r6',
+        'r7',
+      ]);
+    });
+
+    test('a_cap_above_the_batch_maximum_is_clamped', () {
+      final AiBatchPlan plan = AiBatchPlan.plan(<AiPlanThread>[
+        for (var i = 0; i < 40; i++) _thread('$i', text: 'root $i'),
+      ], rowLimit: 99);
+
+      // The request itself refuses more than maxRowsPerBatch, so the planner must
+      // never build one.
+      expect(plan.rows, hasLength(AiBatchRequest.maxRowsPerBatch));
+    });
+
+    test('a_zero_cap_plans_nothing', () {
+      final AiBatchPlan plan = AiBatchPlan.plan(<AiPlanThread>[
+        _thread('1', text: 'root'),
+      ], rowLimit: 0);
+
+      expect(plan.rows, isEmpty);
+      expect(plan.keyOfRow, isEmpty);
+    });
+  });
+
+  group('AiBatchPlan.nextStep — queue budget', () {
+    List<AiPlanThread> ten() => <AiPlanThread>[
+      for (var i = 0; i < 10; i++) _thread('k$i', text: 'body $i'),
+    ];
+
+    test('first_step_takes_a_full_batch', () {
+      final AiBatchStep step = AiBatchPlan.nextStep(
+        ten(),
+        rowsInList: 20,
+        sentRows: 0,
+      );
+
+      expect(step.hasNext, isTrue);
+      expect(step.plan.rows, hasLength(10));
+    });
+
+    test('second_step_takes_only_what_the_budget_leaves', () {
+      // 24 of budget, 20 already sent -> a four-row tail, not a third batch.
+      final AiBatchStep step = AiBatchPlan.nextStep(
+        <AiPlanThread>[for (var i = 0; i < 10; i++) _thread('n$i', text: 'b')],
+        rowsInList: 20,
+        sentRows: 20,
+      );
+
+      expect(step.hasNext, isTrue);
+      expect(step.plan.rows, hasLength(4));
+    });
+
+    test('a_spent_budget_plans_nothing', () {
+      final AiBatchStep step = AiBatchPlan.nextStep(
+        ten(),
+        rowsInList: 20,
+        sentRows: 24,
+      );
+
+      expect(step.hasNext, isFalse);
+      expect(step.plan.rows, isEmpty);
+      expect(step.plan.keyOfRow, isEmpty);
+    });
+
+    test('no_candidates_plans_nothing', () {
+      final AiBatchStep step = AiBatchPlan.nextStep(
+        const <AiPlanThread>[],
+        rowsInList: 20,
+        sentRows: 0,
+      );
+
+      expect(step.hasNext, isFalse);
+    });
+
+    test('a_redraw_of_the_same_revision_cannot_raise_the_budget', () {
+      // Same list size and same spend: the second call sees exactly the same
+      // numbers a redraw would, and plans nothing.
+      final AiBatchStep step = AiBatchPlan.nextStep(
+        ten(),
+        rowsInList: 20,
+        sentRows: AiBatchPlan.rowsBudgetFor(20),
+      );
+
+      expect(step.hasNext, isFalse);
+    });
+
+    test('an_append_raises_the_budget_it_needs', () {
+      // 12 rows sent from a 12-row list; the list then grows to 24, whose budget
+      // is 24 - so 12 rows are left, not zero.
+      final AiBatchStep step = AiBatchPlan.nextStep(
+        <AiPlanThread>[for (var i = 0; i < 12; i++) _thread('p$i', text: 'b')],
+        rowsInList: 24,
+        sentRows: 12,
+      );
+
+      expect(step.hasNext, isTrue);
+      expect(step.plan.rows, hasLength(12));
     });
   });
 
   group('AiBatchPlan.plan — local key map', () {
     test('key_map_covers_every_ordinal', () {
       final AiBatchPlan plan = AiBatchPlan.plan(<AiPlanThread>[
-        _thread(
-          '100',
-          text: 'root a',
-          like: 0,
-          replies: 12,
-          children: <AiPlanChild>[_child('101', text: 'child a')],
-        ),
+        _thread('100', text: 'root a', like: 0, replies: 12),
         _thread('200', text: 'root b'),
       ]);
 
@@ -335,11 +394,7 @@ void main() {
         plan.keyOfRow.keys.toSet(),
         plan.rows.map((AiBatchRow row) => row.rowId).toSet(),
       );
-      expect(plan.keyOfRow, <String, String>{
-        'r0': '100',
-        'r1': '101',
-        'r2': '200',
-      });
+      expect(plan.keyOfRow, <String, String>{'r0': '100', 'r1': '200'});
     });
 
     test('local_keys_never_reach_the_request', () {
@@ -347,29 +402,11 @@ void main() {
         '1234567890',
         '1234567891',
         '1234567892',
-        '1234567893',
       ];
       final AiBatchPlan plan = AiBatchPlan.plan(<AiPlanThread>[
-        _thread(
-          keys[0],
-          text: 'root body one',
-          like: 0,
-          replies: 12,
-          children: <AiPlanChild>[
-            _child(keys[1], text: 'child body one', like: 5),
-          ],
-        ),
-        _thread(
-          keys[2],
-          text: 'root body two',
-          children: <AiPlanChild>[
-            _child(
-              keys[3],
-              text: 'child body two',
-              parentText: 'root body two',
-            ),
-          ],
-        ),
+        _thread(keys[0], text: 'root body one', like: 0, replies: 12),
+        _thread(keys[1], text: 'root body two'),
+        _thread(keys[2], text: 'root body three'),
       ]);
 
       // The plan does know the local keys...
