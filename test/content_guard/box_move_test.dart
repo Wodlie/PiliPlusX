@@ -52,9 +52,21 @@ final class _FakeStore implements KeyValueStore {
   @override
   bool containsKey(String key) => values.containsKey(key);
 
-  /// Every contentGuard-prefixed key still present, sorted.
+  /// Every migratable namespace key still present, sorted.
+  ///
+  /// `contentGuard._meta.*` is the box's own control state (the move marker,
+  /// the AI key), never a record the move imports: the key layer defines `_meta`
+  /// as *not* a domain and requires every scan over the `contentGuard.` prefix to
+  /// exclude it, so a scan of what still needs moving must not report it either.
   List<String> get guardKeys =>
-      values.keys.where((k) => k.startsWith('contentGuard')).toList()..sort();
+      values.keys
+          .where(
+            (k) =>
+                k.startsWith('contentGuard.') &&
+                !k.startsWith('contentGuard._meta.'),
+          )
+          .toList()
+        ..sort();
 }
 
 const String _scope = 'scopescopescopescope';

@@ -235,7 +235,12 @@ void main() {
       reason: 'an opt-in without an endpoint sends nothing',
     );
 
-    await _setAiSettings(endpoint: 'https://ai.example.com/v1/chat');
+    // `_setAiSettings` rewrites all three keys, so the opt-in has to be restated
+    // here: passing only the endpoint would leave it off and the gate closed.
+    await _setAiSettings(
+      enabled: true,
+      endpoint: 'https://ai.example.com/v1/chat',
+    );
     expect(
       controller.aiGuardEnabled,
       isTrue,

@@ -407,10 +407,16 @@ void main() {
 
       await repositoryB.write(<RuleCard>[_author(id: 'card.b')]);
 
-      expect(store.keys(), <String>[
-        _documentKey('acc-b'),
-        _documentKey('acc-a'),
-      ]);
+      // Exactly two documents and one per scope. Unordered on purpose: the
+      // store is a map, so the key order is acc-a-then-acc-b (insertion), and
+      // this assertion is about isolation, not about the order of two writes.
+      expect(
+        store.keys(),
+        unorderedEquals(<String>[
+          _documentKey('acc-b'),
+          _documentKey('acc-a'),
+        ]),
+      );
       expect(repositoryA.read().cards.single.id, 'card.a');
       expect(repositoryB.read().cards.single.id, 'card.b');
     });

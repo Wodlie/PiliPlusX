@@ -301,7 +301,10 @@ void main() {
             index < StanceDraftResult.maxCandidates + 3;
             index++
           )
-            _item(text: '立场第 \$index 条'),
+            // Interpolated on purpose. The literal `\$index` this used to spell
+            // is not interpolation in a single-quoted string: all fifteen
+            // candidates then share one text and the decoder dedupes them to one.
+            _item(text: '立场第 $index 条'),
         ]),
       );
       expect(result.candidates, hasLength(StanceDraftResult.maxCandidates));

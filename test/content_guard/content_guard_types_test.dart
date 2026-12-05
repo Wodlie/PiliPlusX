@@ -820,7 +820,17 @@ void main() {
       final text = base.toString();
       expect(text, isNot(contains('example.invalid')));
       expect(text, isNot(contains('secret-signature')));
-      expect(text, contains('phash'));
+      // Presence and absence are what toString reports; the fingerprint value
+      // itself is not spelled out, for the same reason the url is not.
+      expect(text, contains('fingerprint: present'));
+      expect(
+        const MediaRef(
+          id: 'p1',
+          type: MediaType.image,
+          url: 'https://example.invalid/a.jpg',
+        ).toString(),
+        contains('fingerprint: absent'),
+      );
     });
   });
 

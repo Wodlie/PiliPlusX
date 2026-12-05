@@ -220,8 +220,11 @@ void main() {
     test('truncates by rune, never mid-character', () {
       final normalized = ProfileRepository.normalize(_repeat('甲', 130));
       expect(normalized.runes.length, ProfileAtom.textMaxLength);
+      // The code point of the character the fixture actually repeats: 甲 is
+      // U+7532, not U+4E00 (that is 一), so an expectation on 0x4E00 asserted a
+      // character this test never used.
       for (final rune in normalized.runes) {
-        expect(rune, 0x4E00);
+        expect(rune, 0x7532);
       }
       // An astral character survives whole: rune truncation, not UTF-16.
       final emoji = ProfileRepository.normalize(_repeat('😀', 200));
