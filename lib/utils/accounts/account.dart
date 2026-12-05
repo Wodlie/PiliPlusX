@@ -317,7 +317,6 @@ class AnonymousAccount extends Account {
 
   @override
   Future<void> delete() {
-    grpcHeaders['x-bili-fawkes-req-bin'] = GrpcHeaders.fawkes;
     activated = false;
     return Future.wait([
       cookieJar.deleteAll(),

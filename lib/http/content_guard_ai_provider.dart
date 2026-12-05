@@ -82,7 +82,9 @@ final class ContentGuardAiProvider
 
     final StreamController<String> controller = StreamController<String>();
     final CancelToken cancelToken = CancelToken();
-    StreamSubscription<List<int>>? bodySubscription;
+    // The stream is UTF-8 decoded before it is listened to, so the
+    // subscription is over the decoded text, not the byte chunks.
+    StreamSubscription<String>? bodySubscription;
     var closed = false;
     var cancelled = false;
 
@@ -118,7 +120,7 @@ final class ContentGuardAiProvider
           // The provider's own end marker: stop reading even though the socket
           // may still be open.
           finish();
-          final StreamSubscription<List<int>>? body = bodySubscription;
+          final StreamSubscription<String>? body = bodySubscription;
           if (body != null) unawaited(body.cancel());
           return;
         }

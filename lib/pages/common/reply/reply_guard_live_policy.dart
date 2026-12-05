@@ -20,7 +20,6 @@ library;
 import 'package:PiliPlus/grpc/reply.dart' show ReplyGrpc;
 import 'package:PiliPlus/services/content_guard/presenter/reply_guard_policy_digest.dart';
 import 'package:PiliPlus/utils/global_data.dart';
-import 'package:PiliPlus/utils/storage_pref.dart';
 
 /// Snapshot of every setting the static reply filter reads.
 ///

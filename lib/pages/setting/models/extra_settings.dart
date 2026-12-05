@@ -816,7 +816,9 @@ Future<void> _showAndroidDownPathDialog(
       value: downloadPath,
       values: values,
       title: '选择缓存路径存储位置',
-      subtitleBuilder: (_, index) => _VideoCachePathSubtitle(
+      // SelectDialog passes the value as a third argument; this row draws its
+      // own stateful subtitle and does not need it.
+      subtitleBuilder: (_, index, _) => _VideoCachePathSubtitle(
         dirPath: values[index].$1,
       ),
     ),

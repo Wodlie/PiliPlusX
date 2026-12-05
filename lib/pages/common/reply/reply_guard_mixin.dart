@@ -59,7 +59,6 @@ import 'package:PiliPlus/services/content_guard/model/media_ref.dart';
 import 'package:PiliPlus/services/content_guard/operator/ai/ai_reply_batch_plan.dart';
 import 'package:PiliPlus/services/content_guard/operator/ai/ai_reply_filter_operator.dart';
 import 'package:PiliPlus/services/content_guard/operator/ai/ai_transport.dart';
-import 'package:PiliPlus/services/content_guard/operator/ai/ai_verdict.dart';
 import 'package:PiliPlus/services/content_guard/owner/content_guard_owner.dart';
 import 'package:PiliPlus/services/content_guard/policy/rule_schema.dart';
 import 'package:PiliPlus/services/content_guard/presenter/presenter.dart';
@@ -268,7 +267,10 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
   /// Overrides the plain-false getter on the root controller. When the feature is
   /// off - or no live lease exists - this reads false and the transport removes
   /// the rows exactly as before, so the default path is byte-identical.
-  @override
+  // No `@override`: this overrides [RootReplyController.retainBlockedReplies]
+  // at the application site, but this mixin's own `on` type is [ReplyController],
+  // which does not declare it — so the annotation would be judged against the
+  // wrong supertype. The getter itself is the one the fetch reads.
   bool get retainBlockedReplies => contentGuardRetainFilteredRows;
 
   /// Reconciles the guard with the current settings and account.

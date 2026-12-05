@@ -266,12 +266,13 @@ void main() {
     await _resetGuardStore();
     // The static filter's caches are global; reset them so no check inherits a
     // keyword or goods verdict from another one.
-    ReplyGrpc
-      ..enableFilter = false
-      ..replyRegExp = RegExp('', caseSensitive: false)
-      ..antiGoodsReply = false
-      ..minLevelForReply = 0
-      ..showBlockedReplyBanner = false;
+    // These are statics on a namespace class, not members of an instance: a
+    // cascade needs a receiver, and `ReplyGrpc` is a type.
+    ReplyGrpc.enableFilter = false;
+    ReplyGrpc.replyRegExp = RegExp('', caseSensitive: false);
+    ReplyGrpc.antiGoodsReply = false;
+    ReplyGrpc.minLevelForReply = 0;
+    ReplyGrpc.showBlockedReplyBanner = false;
     for (final key in <String>[
       SettingBoxKey.enableAtFilter,
       SettingBoxKey.enableAtFilterPureAt,
