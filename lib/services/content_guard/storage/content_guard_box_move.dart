@@ -139,14 +139,16 @@ abstract final class ContentGuardBoxMove {
   /// Every key of this namespace currently in [source].
   ///
   /// Matches the namespace prefix rather than the `domains` list on purpose: this
-  /// is a move of **all** ContentGuard data, including any domain added later. The
-  /// marker is excluded explicitly — it is move-control state of the target box,
-  /// never a record to import.
+  /// is a move of **all** ContentGuard data, including any domain added later.
+  ///
+  /// Everything under [ContentGuardStorageKeys.metaPrefix] is excluded, not just
+  /// the marker: that subtree is the box's control state, and a control key
+  /// imported as a record would be the one value this move must never carry.
   static Iterable<String> _sourceKeys(KeyValueStore source) => source.keys()
       .where(
         (key) =>
             key.startsWith(sourcePrefix) &&
-            key != ContentGuardStorageKeys.boxMoveMarker,
+            !key.startsWith(ContentGuardStorageKeys.metaPrefix),
       )
       .toList(growable: false);
 

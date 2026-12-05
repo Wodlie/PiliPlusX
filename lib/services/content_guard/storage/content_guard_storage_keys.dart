@@ -22,6 +22,14 @@ abstract final class ContentGuardStorageKeys {
   /// box for both makes a cache reset delete records it never owned.
   static const String boxName = 'contentGuard';
 
+  /// Prefix shared by this box's own control state, never by a record.
+  ///
+  /// `_meta` is not a domain: nothing under it is scoped to an account, nothing
+  /// under it goes through [entry], and every scan over [root] must exclude it.
+  /// One definition, so a control key added later is excluded by construction
+  /// instead of by remembering to add it to each scan.
+  static const String metaPrefix = '$root${separator}_meta${separator}';
+
   /// Move-control key, written into the **target** box only.
   ///
   /// Not a namespace member: it carries no separator suffix and is excluded from
