@@ -4330,6 +4330,7 @@ class SessionInfo extends $pb.GeneratedMessage {
     $core.String? vipInfo,
     UserLabel? userLabel,
     $core.bool? isLive,
+    $core.String? sessionHandle,
   }) {
     final result = SessionInfo._();
     if (sessionName != null) result.sessionName = sessionName;
@@ -4338,6 +4339,7 @@ class SessionInfo extends $pb.GeneratedMessage {
     if (vipInfo != null) result.vipInfo = vipInfo;
     if (userLabel != null) result.userLabel = userLabel;
     if (isLive != null) result.isLive = isLive;
+    if (sessionHandle != null) result.sessionHandle = sessionHandle;
     return result;
   }
 
@@ -4364,6 +4366,7 @@ class SessionInfo extends $pb.GeneratedMessage {
     ..aOM<UserLabel>(5, _omitFieldNames ? '' : 'userLabel',
         subBuilder: UserLabel.$_createMessage)
     ..aOB(6, _omitFieldNames ? '' : 'isLive')
+    ..aOS(7, _omitFieldNames ? '' : 'sessionHandle')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -4447,6 +4450,14 @@ class SessionInfo extends $pb.GeneratedMessage {
   $core.bool hasIsLive() => $_has(5);
   @$pb.TagNumber(6)
   void clearIsLive() => $_clearField(6);
+  @$pb.TagNumber(7)
+  $core.String get sessionHandle => $_getSZ(6);
+  @$pb.TagNumber(7)
+  set sessionHandle($core.String value) => $_setString(6, value);
+  @$pb.TagNumber(7)
+  $core.bool hasSessionHandle() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearSessionHandle() => $_clearField(7);
 }
 
 class SessionListExtraInfo extends $pb.GeneratedMessage {

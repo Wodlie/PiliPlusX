@@ -25,6 +25,9 @@ class Locale extends $pb.GeneratedMessage {
     $core.String? utcOffset,
     $core.bool? isDaylightTime,
     $core.bool? alwaysTranslate,
+    $core.String? storeCountry,
+    $core.String? storeCurrency,
+    $core.String? storePayChannel,
   }) {
     final result = Locale._();
     if (cLocale != null) result.cLocale = cLocale;
@@ -34,6 +37,9 @@ class Locale extends $pb.GeneratedMessage {
     if (utcOffset != null) result.utcOffset = utcOffset;
     if (isDaylightTime != null) result.isDaylightTime = isDaylightTime;
     if (alwaysTranslate != null) result.alwaysTranslate = alwaysTranslate;
+    if (storeCountry != null) result.storeCountry = storeCountry;
+    if (storeCurrency != null) result.storeCurrency = storeCurrency;
+    if (storePayChannel != null) result.storePayChannel = storePayChannel;
     return result;
   }
 
@@ -60,6 +66,9 @@ class Locale extends $pb.GeneratedMessage {
     ..aOS(5, _omitFieldNames ? '' : 'utcOffset')
     ..aOB(6, _omitFieldNames ? '' : 'isDaylightTime')
     ..aOB(7, _omitFieldNames ? '' : 'alwaysTranslate')
+    ..aOS(8, _omitFieldNames ? '' : 'storeCountry')
+    ..aOS(9, _omitFieldNames ? '' : 'storeCurrency')
+    ..aOS(10, _omitFieldNames ? '' : 'storePayChannel')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -148,6 +157,30 @@ class Locale extends $pb.GeneratedMessage {
   $core.bool hasAlwaysTranslate() => $_has(6);
   @$pb.TagNumber(7)
   void clearAlwaysTranslate() => $_clearField(7);
+  @$pb.TagNumber(8)
+  $core.String get storeCountry => $_getSZ(7);
+  @$pb.TagNumber(8)
+  set storeCountry($core.String value) => $_setString(7, value);
+  @$pb.TagNumber(8)
+  $core.bool hasStoreCountry() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearStoreCountry() => $_clearField(8);
+  @$pb.TagNumber(9)
+  $core.String get storeCurrency => $_getSZ(8);
+  @$pb.TagNumber(9)
+  set storeCurrency($core.String value) => $_setString(8, value);
+  @$pb.TagNumber(9)
+  $core.bool hasStoreCurrency() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearStoreCurrency() => $_clearField(9);
+  @$pb.TagNumber(10)
+  $core.String get storePayChannel => $_getSZ(9);
+  @$pb.TagNumber(10)
+  set storePayChannel($core.String value) => $_setString(9, value);
+  @$pb.TagNumber(10)
+  $core.bool hasStorePayChannel() => $_has(9);
+  @$pb.TagNumber(10)
+  void clearStorePayChannel() => $_clearField(10);
 }
 
 class LocaleIds extends $pb.GeneratedMessage {

@@ -2145,6 +2145,9 @@ const PlayArc$json = {
       '10': 'watchTimeLength'
     },
     {'1': 'duration_ms', '3': 11, '4': 1, '5': 3, '10': 'durationMs'},
+    {'1': 'cache_expire', '3': 12, '4': 1, '5': 3, '10': 'cacheExpire'},
+    {'1': 'ocr_language', '3': 14, '4': 1, '5': 9, '10': 'ocrLanguage'},
+    {'1': 'script_pace', '3': 15, '4': 1, '5': 2, '10': 'scriptPace'},
   ],
 };
 
@@ -2461,6 +2464,15 @@ const QnTrialInfo$json = {
       '5': 5,
       '10': 'trialQualityType'
     },
+    {
+      '1': 'disable_toast',
+      '3': 10,
+      '4': 1,
+      '5': 11,
+      '6': '.bilibili.playershared.Toast',
+      '10': 'disableToast'
+    },
+    {'1': 'uuid', '3': 11, '4': 1, '5': 9, '10': 'uuid'},
   ],
 };
 
@@ -3002,6 +3014,31 @@ const StreamInfo$json = {
       '10': 'scheme'
     },
     {'1': 'support_drm', '3': 17, '4': 1, '5': 8, '10': 'supportDrm'},
+    {'1': 'display_desc_img', '3': 18, '4': 1, '5': 8, '10': 'displayDescImg'},
+    {'1': 'description_img', '3': 19, '4': 1, '5': 9, '10': 'descriptionImg'},
+    {
+      '1': 'description_img_selected',
+      '3': 20,
+      '4': 1,
+      '5': 9,
+      '10': 'descriptionImgSelected'
+    },
+    {
+      '1': 'description_fold_img',
+      '3': 21,
+      '4': 1,
+      '5': 9,
+      '10': 'descriptionFoldImg'
+    },
+    {'1': 'cutscene', '3': 24, '4': 1, '5': 9, '10': 'cutscene'},
+    {
+      '1': 'can_watch_qn_reason',
+      '3': 26,
+      '4': 1,
+      '5': 11,
+      '6': '.bilibili.playershared.Badge',
+      '10': 'canWatchQnReason'
+    },
   ],
 };
 
@@ -3107,6 +3144,7 @@ const VideoCtrl$json = {
       '6': '.bilibili.playershared.QnExp',
       '10': 'qnExp'
     },
+    {'1': 'qn_feature', '3': 3, '4': 1, '5': 9, '10': 'qnFeature'},
   ],
 };
 
@@ -3147,6 +3185,7 @@ const VideoVod$json = {
       '10': 'qnPolicy'
     },
     {'1': 'soft_fnval', '3': 13, '4': 1, '5': 3, '10': 'softFnval'},
+    {'1': 'client_attr', '3': 14, '4': 1, '5': 3, '10': 'clientAttr'},
   ],
 };
 
@@ -3314,6 +3353,7 @@ const VodInfo$json = {
       '6': '.bilibili.playershared.AIAudio',
       '10': 'aiAudio'
     },
+    {'1': 'cur_language', '3': 13, '4': 1, '5': 9, '10': 'curLanguage'},
   ],
 };
 

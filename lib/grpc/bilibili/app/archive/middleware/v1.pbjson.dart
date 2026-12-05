@@ -46,6 +46,8 @@ const PlayerArgs$json = {
       '6': '.bilibili.app.archive.middleware.v1.QnPolicy',
       '10': 'qnPolicy'
     },
+    {'1': 'client_attr', '3': 7, '4': 1, '5': 3, '10': 'clientAttr'},
+    {'1': 'soft_fnval', '3': 9, '4': 1, '5': 3, '10': 'softFnval'},
   ],
 };
 

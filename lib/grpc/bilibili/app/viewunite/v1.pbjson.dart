@@ -250,6 +250,7 @@ const Arc$json = {
     {'1': 'cover', '3': 8, '4': 1, '5': 9, '10': 'cover'},
     {'1': 'type_id', '3': 9, '4': 1, '5': 3, '10': 'typeId'},
     {'1': 'title', '3': 10, '4': 1, '5': 9, '10': 'title'},
+    {'1': 'state', '3': 11, '4': 1, '5': 5, '10': 'state'},
   ],
 };
 
@@ -480,6 +481,9 @@ const Button$json = {
       '6': '.bilibili.app.viewunite.v1.JumpShowType',
       '10': 'jumpShowType'
     },
+    {'1': 'text_color', '3': 5, '4': 1, '5': 9, '10': 'textColor'},
+    {'1': 'bg_color', '3': 6, '4': 1, '5': 9, '10': 'bgColor'},
+    {'1': 'border_color', '3': 7, '4': 1, '5': 9, '10': 'borderColor'},
   ],
 };
 
@@ -1619,6 +1623,8 @@ const RelatesFeedReq$json = {
       '5': 9,
       '10': 'tabCategoryName'
     },
+    {'1': 'play_mode', '3': 16, '4': 1, '5': 9, '10': 'playMode'},
+    {'1': 'from_scene', '3': 17, '4': 1, '5': 9, '10': 'fromScene'},
   ],
 };
 
@@ -2143,6 +2149,7 @@ const Tab$json = {
       '10': 'danmakuEntrance'
     },
     {'1': 'tab_bg_pad', '3': 4, '4': 1, '5': 9, '10': 'tabBgPad'},
+    {'1': 'tab_bg_widescreen', '3': 5, '4': 1, '5': 9, '10': 'tabBgWidescreen'},
   ],
 };
 
@@ -2160,6 +2167,7 @@ const TabControl$json = {
     {'1': 'limit', '3': 1, '4': 1, '5': 8, '10': 'limit'},
     {'1': 'disable', '3': 2, '4': 1, '5': 8, '10': 'disable'},
     {'1': 'disable_click_tip', '3': 3, '4': 1, '5': 9, '10': 'disableClickTip'},
+    {'1': 'disable_alpha', '3': 4, '4': 1, '5': 2, '10': 'disableAlpha'},
   ],
 };
 

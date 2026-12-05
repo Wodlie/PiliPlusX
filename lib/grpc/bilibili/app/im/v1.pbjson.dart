@@ -1628,6 +1628,7 @@ const SessionInfo$json = {
       '10': 'userLabel'
     },
     {'1': 'is_live', '3': 6, '4': 1, '5': 8, '10': 'isLive'},
+    {'1': 'session_handle', '3': 7, '4': 1, '5': 9, '10': 'sessionHandle'},
   ],
 };
 

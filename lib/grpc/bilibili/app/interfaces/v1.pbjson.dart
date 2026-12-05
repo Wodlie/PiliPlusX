@@ -373,6 +373,7 @@ const CardCheese$json = {
     {'1': 'duration', '3': 3, '4': 1, '5': 3, '10': 'duration'},
     {'1': 'subtitle', '3': 4, '4': 1, '5': 9, '10': 'subtitle'},
     {'1': 'state', '3': 5, '4': 1, '5': 3, '10': 'state'},
+    {'1': 'season_id', '3': 6, '4': 1, '5': 3, '10': 'seasonId'},
   ],
 };
 
@@ -406,6 +407,8 @@ const CardLive$json = {
       '6': '.bilibili.app.interfaces.v1.Relation',
       '10': 'relation'
     },
+    {'1': 'badge', '3': 8, '4': 1, '5': 9, '10': 'badge'},
+    {'1': 'cover_top_text', '3': 9, '4': 1, '5': 9, '10': 'coverTopText'},
   ],
 };
 
@@ -905,6 +908,7 @@ const DefaultWordsReq$json = {
       '5': 5,
       '10': 'searchPageReturn'
     },
+    {'1': 'dislike', '3': 16, '4': 1, '5': 9, '10': 'dislike'},
   ],
 };
 
@@ -1793,6 +1797,12 @@ const ResultItem$json = {
     },
     {'1': 'is_senior_member', '3': 30, '4': 1, '5': 5, '10': 'isSeniorMember'},
     {'1': 'is_sug_style_exp', '3': 31, '4': 1, '5': 5, '10': 'isSugStyleExp'},
+    {'1': 'show_live_icon', '3': 32, '4': 1, '5': 9, '10': 'showLiveIcon'},
+    {'1': 'sug_ref', '3': 33, '4': 1, '5': 9, '10': 'sugRef'},
+    {'1': 'sug_ref1', '3': 34, '4': 1, '5': 9, '10': 'sugRef1'},
+    {'1': 'sug_sub_type', '3': 35, '4': 1, '5': 1, '10': 'sugSubType'},
+    {'1': 'sug_query_tag', '3': 36, '4': 1, '5': 5, '10': 'sugQueryTag'},
+    {'1': 'sug_rcmd_reason', '3': 39, '4': 1, '5': 3, '10': 'sugRcmdReason'},
   ],
 };
 
@@ -2141,6 +2151,7 @@ const SuggestionResult3Req$json = {
     {'1': 'highlight', '3': 2, '4': 1, '5': 5, '10': 'highlight'},
     {'1': 'teenagers_mode', '3': 3, '4': 1, '5': 5, '10': 'teenagersMode'},
     {'1': 'user_act', '3': 4, '4': 1, '5': 9, '10': 'userAct'},
+    {'1': 'feedback_list', '3': 5, '4': 1, '5': 9, '10': 'feedbackList'},
   ],
 };
 

@@ -29,6 +29,7 @@ class Restriction extends $pb.GeneratedMessage {
     $core.bool? disableRcmd,
     $core.bool? basicMode,
     $core.int? teenagersAge,
+    $core.bool? overseasTeenagersMode,
   }) {
     final result = Restriction._();
     if (teenagersMode != null) result.teenagersMode = teenagersMode;
@@ -38,6 +39,8 @@ class Restriction extends $pb.GeneratedMessage {
     if (disableRcmd != null) result.disableRcmd = disableRcmd;
     if (basicMode != null) result.basicMode = basicMode;
     if (teenagersAge != null) result.teenagersAge = teenagersAge;
+    if (overseasTeenagersMode != null)
+      result.overseasTeenagersMode = overseasTeenagersMode;
     return result;
   }
 
@@ -63,6 +66,7 @@ class Restriction extends $pb.GeneratedMessage {
     ..aOB(5, _omitFieldNames ? '' : 'disableRcmd')
     ..aOB(6, _omitFieldNames ? '' : 'basicMode')
     ..aI(7, _omitFieldNames ? '' : 'teenagersAge')
+    ..aOB(8, _omitFieldNames ? '' : 'overseasTeenagersMode')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -149,6 +153,14 @@ class Restriction extends $pb.GeneratedMessage {
   $core.bool hasTeenagersAge() => $_has(6);
   @$pb.TagNumber(7)
   void clearTeenagersAge() => $_clearField(7);
+  @$pb.TagNumber(8)
+  $core.bool get overseasTeenagersMode => $_getBF(7);
+  @$pb.TagNumber(8)
+  set overseasTeenagersMode($core.bool value) => $_setBool(7, value);
+  @$pb.TagNumber(8)
+  $core.bool hasOverseasTeenagersMode() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearOverseasTeenagersMode() => $_clearField(8);
 }
 
 const $core.bool _omitFieldNames =

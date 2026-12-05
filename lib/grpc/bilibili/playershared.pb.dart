@@ -4595,6 +4595,9 @@ class PlayArc extends $pb.GeneratedMessage {
     $core.bool? isPreview,
     $fixnum.Int64? watchTimeLength,
     $fixnum.Int64? durationMs,
+    $fixnum.Int64? cacheExpire,
+    $core.String? ocrLanguage,
+    $core.double? scriptPace,
   }) {
     final result = PlayArc._();
     if (videoType != null) result.videoType = videoType;
@@ -4608,6 +4611,9 @@ class PlayArc extends $pb.GeneratedMessage {
     if (isPreview != null) result.isPreview = isPreview;
     if (watchTimeLength != null) result.watchTimeLength = watchTimeLength;
     if (durationMs != null) result.durationMs = durationMs;
+    if (cacheExpire != null) result.cacheExpire = cacheExpire;
+    if (ocrLanguage != null) result.ocrLanguage = ocrLanguage;
+    if (scriptPace != null) result.scriptPace = scriptPace;
     return result;
   }
 
@@ -4641,6 +4647,9 @@ class PlayArc extends $pb.GeneratedMessage {
     ..aOB(9, _omitFieldNames ? '' : 'isPreview')
     ..aInt64(10, _omitFieldNames ? '' : 'watchTimeLength')
     ..aInt64(11, _omitFieldNames ? '' : 'durationMs')
+    ..aInt64(12, _omitFieldNames ? '' : 'cacheExpire')
+    ..aOS(14, _omitFieldNames ? '' : 'ocrLanguage')
+    ..aD(15, _omitFieldNames ? '' : 'scriptPace', fieldType: $pb.PbFieldType.OF)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -4765,6 +4774,30 @@ class PlayArc extends $pb.GeneratedMessage {
   $core.bool hasDurationMs() => $_has(10);
   @$pb.TagNumber(11)
   void clearDurationMs() => $_clearField(11);
+  @$pb.TagNumber(12)
+  $fixnum.Int64 get cacheExpire => $_getI64(11);
+  @$pb.TagNumber(12)
+  set cacheExpire($fixnum.Int64 value) => $_setInt64(11, value);
+  @$pb.TagNumber(12)
+  $core.bool hasCacheExpire() => $_has(11);
+  @$pb.TagNumber(12)
+  void clearCacheExpire() => $_clearField(12);
+  @$pb.TagNumber(14)
+  $core.String get ocrLanguage => $_getSZ(12);
+  @$pb.TagNumber(14)
+  set ocrLanguage($core.String value) => $_setString(12, value);
+  @$pb.TagNumber(14)
+  $core.bool hasOcrLanguage() => $_has(12);
+  @$pb.TagNumber(14)
+  void clearOcrLanguage() => $_clearField(14);
+  @$pb.TagNumber(15)
+  $core.double get scriptPace => $_getN(13);
+  @$pb.TagNumber(15)
+  set scriptPace($core.double value) => $_setFloat(13, value);
+  @$pb.TagNumber(15)
+  $core.bool hasScriptPace() => $_has(13);
+  @$pb.TagNumber(15)
+  void clearScriptPace() => $_clearField(15);
 }
 
 class PlayArcConf extends $pb.GeneratedMessage {
@@ -5397,6 +5430,8 @@ class QnTrialInfo extends $pb.GeneratedMessage {
     Toast? endToast,
     Button? qualityOpenTipBtn,
     $core.int? trialQualityType,
+    Toast? disableToast,
+    $core.String? uuid,
   }) {
     final result = QnTrialInfo._();
     if (trialAble != null) result.trialAble = trialAble;
@@ -5407,6 +5442,8 @@ class QnTrialInfo extends $pb.GeneratedMessage {
     if (endToast != null) result.endToast = endToast;
     if (qualityOpenTipBtn != null) result.qualityOpenTipBtn = qualityOpenTipBtn;
     if (trialQualityType != null) result.trialQualityType = trialQualityType;
+    if (disableToast != null) result.disableToast = disableToast;
+    if (uuid != null) result.uuid = uuid;
     return result;
   }
 
@@ -5435,6 +5472,9 @@ class QnTrialInfo extends $pb.GeneratedMessage {
     ..aOM<Button>(8, _omitFieldNames ? '' : 'qualityOpenTipBtn',
         subBuilder: Button.$_createMessage)
     ..aI(9, _omitFieldNames ? '' : 'trialQualityType')
+    ..aOM<Toast>(10, _omitFieldNames ? '' : 'disableToast',
+        subBuilder: Toast.$_createMessage)
+    ..aOS(11, _omitFieldNames ? '' : 'uuid')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -5536,6 +5576,24 @@ class QnTrialInfo extends $pb.GeneratedMessage {
   $core.bool hasTrialQualityType() => $_has(7);
   @$pb.TagNumber(9)
   void clearTrialQualityType() => $_clearField(9);
+  @$pb.TagNumber(10)
+  Toast get disableToast => $_getN(8);
+  @$pb.TagNumber(10)
+  set disableToast(Toast value) => $_setField(10, value);
+  @$pb.TagNumber(10)
+  $core.bool hasDisableToast() => $_has(8);
+  @$pb.TagNumber(10)
+  void clearDisableToast() => $_clearField(10);
+  @$pb.TagNumber(10)
+  Toast ensureDisableToast() => $_ensure(8);
+  @$pb.TagNumber(11)
+  $core.String get uuid => $_getSZ(9);
+  @$pb.TagNumber(11)
+  set uuid($core.String value) => $_setString(9, value);
+  @$pb.TagNumber(11)
+  $core.bool hasUuid() => $_has(9);
+  @$pb.TagNumber(11)
+  void clearUuid() => $_clearField(11);
 }
 
 class QrCode extends $pb.GeneratedMessage {
@@ -6991,6 +7049,12 @@ class StreamInfo extends $pb.GeneratedMessage {
     $core.String? subtitle,
     Scheme? scheme,
     $core.bool? supportDrm,
+    $core.bool? displayDescImg,
+    $core.String? descriptionImg,
+    $core.String? descriptionImgSelected,
+    $core.String? descriptionFoldImg,
+    $core.String? cutscene,
+    Badge? canWatchQnReason,
   }) {
     final result = StreamInfo._();
     if (quality != null) result.quality = quality;
@@ -7010,6 +7074,14 @@ class StreamInfo extends $pb.GeneratedMessage {
     if (subtitle != null) result.subtitle = subtitle;
     if (scheme != null) result.scheme = scheme;
     if (supportDrm != null) result.supportDrm = supportDrm;
+    if (displayDescImg != null) result.displayDescImg = displayDescImg;
+    if (descriptionImg != null) result.descriptionImg = descriptionImg;
+    if (descriptionImgSelected != null)
+      result.descriptionImgSelected = descriptionImgSelected;
+    if (descriptionFoldImg != null)
+      result.descriptionFoldImg = descriptionFoldImg;
+    if (cutscene != null) result.cutscene = cutscene;
+    if (canWatchQnReason != null) result.canWatchQnReason = canWatchQnReason;
     return result;
   }
 
@@ -7047,6 +7119,13 @@ class StreamInfo extends $pb.GeneratedMessage {
     ..aOM<Scheme>(16, _omitFieldNames ? '' : 'scheme',
         subBuilder: Scheme.$_createMessage)
     ..aOB(17, _omitFieldNames ? '' : 'supportDrm')
+    ..aOB(18, _omitFieldNames ? '' : 'displayDescImg')
+    ..aOS(19, _omitFieldNames ? '' : 'descriptionImg')
+    ..aOS(20, _omitFieldNames ? '' : 'descriptionImgSelected')
+    ..aOS(21, _omitFieldNames ? '' : 'descriptionFoldImg')
+    ..aOS(24, _omitFieldNames ? '' : 'cutscene')
+    ..aOM<Badge>(26, _omitFieldNames ? '' : 'canWatchQnReason',
+        subBuilder: Badge.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -7225,6 +7304,56 @@ class StreamInfo extends $pb.GeneratedMessage {
   $core.bool hasSupportDrm() => $_has(16);
   @$pb.TagNumber(17)
   void clearSupportDrm() => $_clearField(17);
+  @$pb.TagNumber(18)
+  $core.bool get displayDescImg => $_getBF(17);
+  @$pb.TagNumber(18)
+  set displayDescImg($core.bool value) => $_setBool(17, value);
+  @$pb.TagNumber(18)
+  $core.bool hasDisplayDescImg() => $_has(17);
+  @$pb.TagNumber(18)
+  void clearDisplayDescImg() => $_clearField(18);
+  @$pb.TagNumber(19)
+  $core.String get descriptionImg => $_getSZ(18);
+  @$pb.TagNumber(19)
+  set descriptionImg($core.String value) => $_setString(18, value);
+  @$pb.TagNumber(19)
+  $core.bool hasDescriptionImg() => $_has(18);
+  @$pb.TagNumber(19)
+  void clearDescriptionImg() => $_clearField(19);
+  @$pb.TagNumber(20)
+  $core.String get descriptionImgSelected => $_getSZ(19);
+  @$pb.TagNumber(20)
+  set descriptionImgSelected($core.String value) => $_setString(19, value);
+  @$pb.TagNumber(20)
+  $core.bool hasDescriptionImgSelected() => $_has(19);
+  @$pb.TagNumber(20)
+  void clearDescriptionImgSelected() => $_clearField(20);
+  @$pb.TagNumber(21)
+  $core.String get descriptionFoldImg => $_getSZ(20);
+  @$pb.TagNumber(21)
+  set descriptionFoldImg($core.String value) => $_setString(20, value);
+  @$pb.TagNumber(21)
+  $core.bool hasDescriptionFoldImg() => $_has(20);
+  @$pb.TagNumber(21)
+  void clearDescriptionFoldImg() => $_clearField(21);
+  @$pb.TagNumber(24)
+  $core.String get cutscene => $_getSZ(21);
+  @$pb.TagNumber(24)
+  set cutscene($core.String value) => $_setString(21, value);
+  @$pb.TagNumber(24)
+  $core.bool hasCutscene() => $_has(21);
+  @$pb.TagNumber(24)
+  void clearCutscene() => $_clearField(24);
+  @$pb.TagNumber(26)
+  Badge get canWatchQnReason => $_getN(22);
+  @$pb.TagNumber(26)
+  set canWatchQnReason(Badge value) => $_setField(26, value);
+  @$pb.TagNumber(26)
+  $core.bool hasCanWatchQnReason() => $_has(22);
+  @$pb.TagNumber(26)
+  void clearCanWatchQnReason() => $_clearField(26);
+  @$pb.TagNumber(26)
+  Badge ensureCanWatchQnReason() => $_ensure(22);
 }
 
 class StreamLimit extends $pb.GeneratedMessage {
@@ -7556,10 +7685,12 @@ class VideoCtrl extends $pb.GeneratedMessage {
   factory VideoCtrl({
     AutoQnCtl? autoQnCtl,
     QnExp? qnExp,
+    $core.String? qnFeature,
   }) {
     final result = VideoCtrl._();
     if (autoQnCtl != null) result.autoQnCtl = autoQnCtl;
     if (qnExp != null) result.qnExp = qnExp;
+    if (qnFeature != null) result.qnFeature = qnFeature;
     return result;
   }
 
@@ -7581,6 +7712,7 @@ class VideoCtrl extends $pb.GeneratedMessage {
         subBuilder: AutoQnCtl.$_createMessage)
     ..aOM<QnExp>(2, _omitFieldNames ? '' : 'qnExp',
         subBuilder: QnExp.$_createMessage)
+    ..aOS(3, _omitFieldNames ? '' : 'qnFeature')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -7624,6 +7756,14 @@ class VideoCtrl extends $pb.GeneratedMessage {
   void clearQnExp() => $_clearField(2);
   @$pb.TagNumber(2)
   QnExp ensureQnExp() => $_ensure(1);
+  @$pb.TagNumber(3)
+  $core.String get qnFeature => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set qnFeature($core.String value) => $_setString(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasQnFeature() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearQnFeature() => $_clearField(3);
 }
 
 class VideoVod extends $pb.GeneratedMessage {
@@ -7641,6 +7781,7 @@ class VideoVod extends $pb.GeneratedMessage {
     $core.bool? isNeedTrial,
     QnPolicy? qnPolicy,
     $fixnum.Int64? softFnval,
+    $fixnum.Int64? clientAttr,
   }) {
     final result = VideoVod._();
     if (aid != null) result.aid = aid;
@@ -7656,6 +7797,7 @@ class VideoVod extends $pb.GeneratedMessage {
     if (isNeedTrial != null) result.isNeedTrial = isNeedTrial;
     if (qnPolicy != null) result.qnPolicy = qnPolicy;
     if (softFnval != null) result.softFnval = softFnval;
+    if (clientAttr != null) result.clientAttr = clientAttr;
     return result;
   }
 
@@ -7688,6 +7830,7 @@ class VideoVod extends $pb.GeneratedMessage {
     ..aE<QnPolicy>(12, _omitFieldNames ? '' : 'qnPolicy',
         enumValues: QnPolicy.values)
     ..aInt64(13, _omitFieldNames ? '' : 'softFnval')
+    ..aInt64(14, _omitFieldNames ? '' : 'clientAttr')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -7826,6 +7969,14 @@ class VideoVod extends $pb.GeneratedMessage {
   $core.bool hasSoftFnval() => $_has(12);
   @$pb.TagNumber(13)
   void clearSoftFnval() => $_clearField(13);
+  @$pb.TagNumber(14)
+  $fixnum.Int64 get clientAttr => $_getI64(13);
+  @$pb.TagNumber(14)
+  set clientAttr($fixnum.Int64 value) => $_setInt64(13, value);
+  @$pb.TagNumber(14)
+  $core.bool hasClientAttr() => $_has(13);
+  @$pb.TagNumber(14)
+  void clearClientAttr() => $_clearField(14);
 }
 
 class ViewInfo extends $pb.GeneratedMessage {
@@ -7980,6 +8131,7 @@ class VodInfo extends $pb.GeneratedMessage {
     LossLessItem? lossLessItem,
     $core.bool? supportProject,
     AIAudio? aiAudio,
+    $core.String? curLanguage,
   }) {
     final result = VodInfo._();
     if (quality != null) result.quality = quality;
@@ -7993,6 +8145,7 @@ class VodInfo extends $pb.GeneratedMessage {
     if (lossLessItem != null) result.lossLessItem = lossLessItem;
     if (supportProject != null) result.supportProject = supportProject;
     if (aiAudio != null) result.aiAudio = aiAudio;
+    if (curLanguage != null) result.curLanguage = curLanguage;
     return result;
   }
 
@@ -8027,6 +8180,7 @@ class VodInfo extends $pb.GeneratedMessage {
     ..aOB(10, _omitFieldNames ? '' : 'supportProject')
     ..aOM<AIAudio>(11, _omitFieldNames ? '' : 'aiAudio',
         subBuilder: AIAudio.$_createMessage)
+    ..aOS(13, _omitFieldNames ? '' : 'curLanguage')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -8143,6 +8297,14 @@ class VodInfo extends $pb.GeneratedMessage {
   void clearAiAudio() => $_clearField(11);
   @$pb.TagNumber(11)
   AIAudio ensureAiAudio() => $_ensure(10);
+  @$pb.TagNumber(13)
+  $core.String get curLanguage => $_getSZ(11);
+  @$pb.TagNumber(13)
+  set curLanguage($core.String value) => $_setString(11, value);
+  @$pb.TagNumber(13)
+  $core.bool hasCurLanguage() => $_has(11);
+  @$pb.TagNumber(13)
+  void clearCurLanguage() => $_clearField(13);
 }
 
 class VolumeInfo extends $pb.GeneratedMessage {

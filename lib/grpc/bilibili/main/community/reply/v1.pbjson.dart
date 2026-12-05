@@ -2210,6 +2210,7 @@ const OgvGradeCard$json = {
     {'1': 'sub_title', '3': 2, '4': 1, '5': 9, '10': 'subTitle'},
     {'1': 'button_text', '3': 3, '4': 1, '5': 9, '10': 'buttonText'},
     {'1': 'goto_url', '3': 4, '4': 1, '5': 9, '10': 'gotoUrl'},
+    {'1': 'report_param', '3': 5, '4': 1, '5': 9, '10': 'reportParam'},
   ],
 };
 
@@ -2399,6 +2400,7 @@ const Picture$json = {
       '5': 8,
       '10': 'playGifThumbnail'
     },
+    {'1': 'item_id', '3': 8, '4': 1, '5': 9, '10': 'itemId'},
   ],
 };
 
@@ -2922,6 +2924,7 @@ const ReplyControl$json = {
       '5': 8,
       '10': 'showTranslation'
     },
+    {'1': 'support_share', '3': 38, '4': 1, '5': 9, '10': 'supportShare'},
   ],
   '3': [
     ReplyControl_EasterEggLabel$json,
@@ -3871,6 +3874,7 @@ const ShareReplyMaterialReq$json = {
     {'1': 'oid', '3': 1, '4': 1, '5': 3, '10': 'oid'},
     {'1': 'type', '3': 2, '4': 1, '5': 3, '10': 'type'},
     {'1': 'rpid', '3': 3, '4': 1, '5': 3, '10': 'rpid'},
+    {'1': 'need_translate', '3': 4, '4': 1, '5': 8, '10': 'needTranslate'},
   ],
 };
 
@@ -3904,6 +3908,45 @@ const ShareReplyMaterialResp$json = {
       '5': 11,
       '6': '.bilibili.main.community.reply.v1.ShareReplyMaterialResp.ExtraData',
       '10': 'extra'
+    },
+    {
+      '1': 'from_subject_type_text',
+      '3': 8,
+      '4': 1,
+      '5': 9,
+      '10': 'fromSubjectTypeText'
+    },
+    {
+      '1': 'open_app_text_subtitle',
+      '3': 9,
+      '4': 1,
+      '5': 9,
+      '10': 'openAppTextSubtitle'
+    },
+    {'1': 'bg_color', '3': 10, '4': 1, '5': 9, '10': 'bgColor'},
+    {'1': 'content_bg_color', '3': 11, '4': 1, '5': 9, '10': 'contentBgColor'},
+    {
+      '1': 'content_anchor_image',
+      '3': 12,
+      '4': 1,
+      '5': 9,
+      '10': 'contentAnchorImage'
+    },
+    {
+      '1': 'reply',
+      '3': 14,
+      '4': 1,
+      '5': 11,
+      '6': '.bilibili.main.community.reply.v1.ReplyInfo',
+      '10': 'reply'
+    },
+    {
+      '1': 'parent_reply',
+      '3': 15,
+      '4': 1,
+      '5': 11,
+      '6': '.bilibili.main.community.reply.v1.ReplyInfo',
+      '10': 'parentReply'
     },
   ],
   '3': [

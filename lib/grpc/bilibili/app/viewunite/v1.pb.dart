@@ -156,6 +156,7 @@ class Arc extends $pb.GeneratedMessage {
     $core.String? cover,
     $fixnum.Int64? typeId,
     $core.String? title,
+    $core.int? state,
   }) {
     final result = Arc._();
     if (aid != null) result.aid = aid;
@@ -168,6 +169,7 @@ class Arc extends $pb.GeneratedMessage {
     if (cover != null) result.cover = cover;
     if (typeId != null) result.typeId = typeId;
     if (title != null) result.title = title;
+    if (state != null) result.state = state;
     return result;
   }
 
@@ -197,6 +199,7 @@ class Arc extends $pb.GeneratedMessage {
     ..aOS(8, _omitFieldNames ? '' : 'cover')
     ..aInt64(9, _omitFieldNames ? '' : 'typeId')
     ..aOS(10, _omitFieldNames ? '' : 'title')
+    ..aI(11, _omitFieldNames ? '' : 'state')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -312,6 +315,14 @@ class Arc extends $pb.GeneratedMessage {
   $core.bool hasTitle() => $_has(9);
   @$pb.TagNumber(10)
   void clearTitle() => $_clearField(10);
+  @$pb.TagNumber(11)
+  $core.int get state => $_getIZ(10);
+  @$pb.TagNumber(11)
+  set state($core.int value) => $_setSignedInt32(10, value);
+  @$pb.TagNumber(11)
+  $core.bool hasState() => $_has(10);
+  @$pb.TagNumber(11)
+  void clearState() => $_clearField(11);
 }
 
 class ArcRefreshReply extends $pb.GeneratedMessage {
@@ -1044,12 +1055,18 @@ class Button extends $pb.GeneratedMessage {
     $core.String? uri,
     $core.String? icon,
     JumpShowType? jumpShowType,
+    $core.String? textColor,
+    $core.String? bgColor,
+    $core.String? borderColor,
   }) {
     final result = Button._();
     if (title != null) result.title = title;
     if (uri != null) result.uri = uri;
     if (icon != null) result.icon = icon;
     if (jumpShowType != null) result.jumpShowType = jumpShowType;
+    if (textColor != null) result.textColor = textColor;
+    if (bgColor != null) result.bgColor = bgColor;
+    if (borderColor != null) result.borderColor = borderColor;
     return result;
   }
 
@@ -1072,6 +1089,9 @@ class Button extends $pb.GeneratedMessage {
     ..aOS(3, _omitFieldNames ? '' : 'icon')
     ..aE<JumpShowType>(4, _omitFieldNames ? '' : 'jumpShowType',
         enumValues: JumpShowType.values)
+    ..aOS(5, _omitFieldNames ? '' : 'textColor')
+    ..aOS(6, _omitFieldNames ? '' : 'bgColor')
+    ..aOS(7, _omitFieldNames ? '' : 'borderColor')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -1129,6 +1149,30 @@ class Button extends $pb.GeneratedMessage {
   $core.bool hasJumpShowType() => $_has(3);
   @$pb.TagNumber(4)
   void clearJumpShowType() => $_clearField(4);
+  @$pb.TagNumber(5)
+  $core.String get textColor => $_getSZ(4);
+  @$pb.TagNumber(5)
+  set textColor($core.String value) => $_setString(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasTextColor() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearTextColor() => $_clearField(5);
+  @$pb.TagNumber(6)
+  $core.String get bgColor => $_getSZ(5);
+  @$pb.TagNumber(6)
+  set bgColor($core.String value) => $_setString(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasBgColor() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearBgColor() => $_clearField(6);
+  @$pb.TagNumber(7)
+  $core.String get borderColor => $_getSZ(6);
+  @$pb.TagNumber(7)
+  set borderColor($core.String value) => $_setString(6, value);
+  @$pb.TagNumber(7)
+  $core.bool hasBorderColor() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearBorderColor() => $_clearField(7);
 }
 
 class CM extends $pb.GeneratedMessage {
@@ -4659,6 +4703,8 @@ class RelatesFeedReq extends $pb.GeneratedMessage {
     $core.String? adExtra,
     $fixnum.Int64? tabCategory,
     $core.String? tabCategoryName,
+    $core.String? playMode,
+    $core.String? fromScene,
   }) {
     final result = RelatesFeedReq._();
     if (aid != null) result.aid = aid;
@@ -4675,6 +4721,8 @@ class RelatesFeedReq extends $pb.GeneratedMessage {
     if (adExtra != null) result.adExtra = adExtra;
     if (tabCategory != null) result.tabCategory = tabCategory;
     if (tabCategoryName != null) result.tabCategoryName = tabCategoryName;
+    if (playMode != null) result.playMode = playMode;
+    if (fromScene != null) result.fromScene = fromScene;
     return result;
   }
 
@@ -4708,6 +4756,8 @@ class RelatesFeedReq extends $pb.GeneratedMessage {
     ..aOS(12, _omitFieldNames ? '' : 'adExtra')
     ..aInt64(13, _omitFieldNames ? '' : 'tabCategory')
     ..aOS(14, _omitFieldNames ? '' : 'tabCategoryName')
+    ..aOS(16, _omitFieldNames ? '' : 'playMode')
+    ..aOS(17, _omitFieldNames ? '' : 'fromScene')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -4861,6 +4911,22 @@ class RelatesFeedReq extends $pb.GeneratedMessage {
   $core.bool hasTabCategoryName() => $_has(13);
   @$pb.TagNumber(14)
   void clearTabCategoryName() => $_clearField(14);
+  @$pb.TagNumber(16)
+  $core.String get playMode => $_getSZ(14);
+  @$pb.TagNumber(16)
+  set playMode($core.String value) => $_setString(14, value);
+  @$pb.TagNumber(16)
+  $core.bool hasPlayMode() => $_has(14);
+  @$pb.TagNumber(16)
+  void clearPlayMode() => $_clearField(16);
+  @$pb.TagNumber(17)
+  $core.String get fromScene => $_getSZ(15);
+  @$pb.TagNumber(17)
+  set fromScene($core.String value) => $_setString(15, value);
+  @$pb.TagNumber(17)
+  $core.bool hasFromScene() => $_has(15);
+  @$pb.TagNumber(17)
+  void clearFromScene() => $_clearField(17);
 }
 
 class ReplyStyle extends $pb.GeneratedMessage {
@@ -6478,12 +6544,14 @@ class Tab extends $pb.GeneratedMessage {
     $core.String? tabBg,
     TabControl? danmakuEntrance,
     $core.String? tabBgPad,
+    $core.String? tabBgWidescreen,
   }) {
     final result = Tab._();
     if (tabModule != null) result.tabModule.addAll(tabModule);
     if (tabBg != null) result.tabBg = tabBg;
     if (danmakuEntrance != null) result.danmakuEntrance = danmakuEntrance;
     if (tabBgPad != null) result.tabBgPad = tabBgPad;
+    if (tabBgWidescreen != null) result.tabBgWidescreen = tabBgWidescreen;
     return result;
   }
 
@@ -6507,6 +6575,7 @@ class Tab extends $pb.GeneratedMessage {
     ..aOM<TabControl>(3, _omitFieldNames ? '' : 'danmakuEntrance',
         subBuilder: TabControl.$_createMessage)
     ..aOS(4, _omitFieldNames ? '' : 'tabBgPad')
+    ..aOS(5, _omitFieldNames ? '' : 'tabBgWidescreen')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -6560,6 +6629,14 @@ class Tab extends $pb.GeneratedMessage {
   $core.bool hasTabBgPad() => $_has(3);
   @$pb.TagNumber(4)
   void clearTabBgPad() => $_clearField(4);
+  @$pb.TagNumber(5)
+  $core.String get tabBgWidescreen => $_getSZ(4);
+  @$pb.TagNumber(5)
+  set tabBgWidescreen($core.String value) => $_setString(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasTabBgWidescreen() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearTabBgWidescreen() => $_clearField(5);
 }
 
 class TabControl extends $pb.GeneratedMessage {
@@ -6567,11 +6644,13 @@ class TabControl extends $pb.GeneratedMessage {
     $core.bool? limit,
     $core.bool? disable,
     $core.String? disableClickTip,
+    $core.double? disableAlpha,
   }) {
     final result = TabControl._();
     if (limit != null) result.limit = limit;
     if (disable != null) result.disable = disable;
     if (disableClickTip != null) result.disableClickTip = disableClickTip;
+    if (disableAlpha != null) result.disableAlpha = disableAlpha;
     return result;
   }
 
@@ -6592,6 +6671,8 @@ class TabControl extends $pb.GeneratedMessage {
     ..aOB(1, _omitFieldNames ? '' : 'limit')
     ..aOB(2, _omitFieldNames ? '' : 'disable')
     ..aOS(3, _omitFieldNames ? '' : 'disableClickTip')
+    ..aD(4, _omitFieldNames ? '' : 'disableAlpha',
+        fieldType: $pb.PbFieldType.OF)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -6640,6 +6721,14 @@ class TabControl extends $pb.GeneratedMessage {
   $core.bool hasDisableClickTip() => $_has(2);
   @$pb.TagNumber(3)
   void clearDisableClickTip() => $_clearField(3);
+  @$pb.TagNumber(4)
+  $core.double get disableAlpha => $_getN(3);
+  @$pb.TagNumber(4)
+  set disableAlpha($core.double value) => $_setFloat(3, value);
+  @$pb.TagNumber(4)
+  $core.bool hasDisableAlpha() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearDisableAlpha() => $_clearField(4);
 }
 
 enum TabModule_Tab { introduction, reply, activityTab, catalog, notSet }

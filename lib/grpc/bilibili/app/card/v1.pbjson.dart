@@ -208,6 +208,7 @@ const Base$json = {
       '10': 'upArgs'
     },
     {'1': 'track_id', '3': 20, '4': 1, '5': 9, '10': 'trackId'},
+    {'1': 'translated_title', '3': 21, '4': 1, '5': 9, '10': 'translatedTitle'},
   ],
 };
 

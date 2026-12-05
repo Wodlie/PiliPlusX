@@ -2031,6 +2031,7 @@ class DanmuPlayerConfig extends $pb.GeneratedMessage {
     $core.int? playerDanmakuDensity,
     $core.bool? playerDanmakuSubtitleProof,
     $core.bool? playerDanmakuPeopleProof,
+    $core.int? playerDanmakuSwitchState,
   }) {
     final result = DanmuPlayerConfig._();
     if (playerDanmakuSwitch != null)
@@ -2092,6 +2093,8 @@ class DanmuPlayerConfig extends $pb.GeneratedMessage {
       result.playerDanmakuSubtitleProof = playerDanmakuSubtitleProof;
     if (playerDanmakuPeopleProof != null)
       result.playerDanmakuPeopleProof = playerDanmakuPeopleProof;
+    if (playerDanmakuSwitchState != null)
+      result.playerDanmakuSwitchState = playerDanmakuSwitchState;
     return result;
   }
 
@@ -2146,6 +2149,7 @@ class DanmuPlayerConfig extends $pb.GeneratedMessage {
     ..aI(26, _omitFieldNames ? '' : 'playerDanmakuDensity')
     ..aOB(27, _omitFieldNames ? '' : 'playerDanmakuSubtitleProof')
     ..aOB(28, _omitFieldNames ? '' : 'playerDanmakuPeopleProof')
+    ..aI(29, _omitFieldNames ? '' : 'playerDanmakuSwitchState')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -2420,6 +2424,14 @@ class DanmuPlayerConfig extends $pb.GeneratedMessage {
   $core.bool hasPlayerDanmakuPeopleProof() => $_has(27);
   @$pb.TagNumber(28)
   void clearPlayerDanmakuPeopleProof() => $_clearField(28);
+  @$pb.TagNumber(29)
+  $core.int get playerDanmakuSwitchState => $_getIZ(28);
+  @$pb.TagNumber(29)
+  set playerDanmakuSwitchState($core.int value) => $_setSignedInt32(28, value);
+  @$pb.TagNumber(29)
+  $core.bool hasPlayerDanmakuSwitchState() => $_has(28);
+  @$pb.TagNumber(29)
+  void clearPlayerDanmakuSwitchState() => $_clearField(29);
 }
 
 class DanmuPlayerConfigPanel extends $pb.GeneratedMessage {
@@ -3505,6 +3517,7 @@ class DmPlayerConfigReq extends $pb.GeneratedMessage {
     PlayerDanmakuDensity? density,
     PlayerDanmakuSubtitleProof? subtitleProof,
     PlayerDanmakuPeopleProof? peopleProof,
+    PlayerDanmakuPeopleProof? switchState,
   }) {
     final result = DmPlayerConfigReq._();
     if (ts != null) result.ts = ts;
@@ -3537,6 +3550,7 @@ class DmPlayerConfigReq extends $pb.GeneratedMessage {
     if (density != null) result.density = density;
     if (subtitleProof != null) result.subtitleProof = subtitleProof;
     if (peopleProof != null) result.peopleProof = peopleProof;
+    if (switchState != null) result.switchState = switchState;
     return result;
   }
 
@@ -3615,6 +3629,8 @@ class DmPlayerConfigReq extends $pb.GeneratedMessage {
         25, _omitFieldNames ? '' : 'subtitleProof',
         subBuilder: PlayerDanmakuSubtitleProof.$_createMessage)
     ..aOM<PlayerDanmakuPeopleProof>(26, _omitFieldNames ? '' : 'peopleProof',
+        subBuilder: PlayerDanmakuPeopleProof.$_createMessage)
+    ..aOM<PlayerDanmakuPeopleProof>(27, _omitFieldNames ? '' : 'switchState',
         subBuilder: PlayerDanmakuPeopleProof.$_createMessage)
     ..hasRequiredFields = false;
 
@@ -3932,6 +3948,16 @@ class DmPlayerConfigReq extends $pb.GeneratedMessage {
   void clearPeopleProof() => $_clearField(26);
   @$pb.TagNumber(26)
   PlayerDanmakuPeopleProof ensurePeopleProof() => $_ensure(25);
+  @$pb.TagNumber(27)
+  PlayerDanmakuPeopleProof get switchState => $_getN(26);
+  @$pb.TagNumber(27)
+  set switchState(PlayerDanmakuPeopleProof value) => $_setField(27, value);
+  @$pb.TagNumber(27)
+  $core.bool hasSwitchState() => $_has(26);
+  @$pb.TagNumber(27)
+  void clearSwitchState() => $_clearField(27);
+  @$pb.TagNumber(27)
+  PlayerDanmakuPeopleProof ensureSwitchState() => $_ensure(26);
 }
 
 class DmSegCacheReq extends $pb.GeneratedMessage {
@@ -5114,6 +5140,8 @@ class DmViewReq extends $pb.GeneratedMessage {
     $core.String? spmid,
     $core.int? isHardBoot,
     $core.String? contextExt,
+    $core.String? curLanguage,
+    $core.bool? withoutSubtitle,
   }) {
     final result = DmViewReq._();
     if (pid != null) result.pid = pid;
@@ -5122,6 +5150,8 @@ class DmViewReq extends $pb.GeneratedMessage {
     if (spmid != null) result.spmid = spmid;
     if (isHardBoot != null) result.isHardBoot = isHardBoot;
     if (contextExt != null) result.contextExt = contextExt;
+    if (curLanguage != null) result.curLanguage = curLanguage;
+    if (withoutSubtitle != null) result.withoutSubtitle = withoutSubtitle;
     return result;
   }
 
@@ -5145,6 +5175,8 @@ class DmViewReq extends $pb.GeneratedMessage {
     ..aOS(4, _omitFieldNames ? '' : 'spmid')
     ..aI(5, _omitFieldNames ? '' : 'isHardBoot')
     ..aOS(6, _omitFieldNames ? '' : 'contextExt')
+    ..aOS(7, _omitFieldNames ? '' : 'curLanguage')
+    ..aOB(9, _omitFieldNames ? '' : 'withoutSubtitle')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -5220,6 +5252,22 @@ class DmViewReq extends $pb.GeneratedMessage {
   $core.bool hasContextExt() => $_has(5);
   @$pb.TagNumber(6)
   void clearContextExt() => $_clearField(6);
+  @$pb.TagNumber(7)
+  $core.String get curLanguage => $_getSZ(6);
+  @$pb.TagNumber(7)
+  set curLanguage($core.String value) => $_setString(6, value);
+  @$pb.TagNumber(7)
+  $core.bool hasCurLanguage() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearCurLanguage() => $_clearField(7);
+  @$pb.TagNumber(9)
+  $core.bool get withoutSubtitle => $_getBF(7);
+  @$pb.TagNumber(9)
+  set withoutSubtitle($core.bool value) => $_setBool(7, value);
+  @$pb.TagNumber(9)
+  $core.bool hasWithoutSubtitle() => $_has(7);
+  @$pb.TagNumber(9)
+  void clearWithoutSubtitle() => $_clearField(9);
 }
 
 class DmWebViewReply extends $pb.GeneratedMessage {

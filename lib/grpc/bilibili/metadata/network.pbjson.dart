@@ -90,6 +90,14 @@ const Network$json = {
       '10': 'tf'
     },
     {'1': 'oid', '3': 3, '4': 1, '5': 9, '10': 'oid'},
+    {
+      '1': 'quality',
+      '3': 5,
+      '4': 1,
+      '5': 11,
+      '6': '.bilibili.metadata.network.NetQuality',
+      '10': 'quality'
+    },
   ],
 };
 

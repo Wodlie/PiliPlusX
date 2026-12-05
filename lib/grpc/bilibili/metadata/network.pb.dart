@@ -118,11 +118,13 @@ class Network extends $pb.GeneratedMessage {
     NetworkType? type,
     TFType? tf,
     $core.String? oid,
+    NetQuality? quality,
   }) {
     final result = Network._();
     if (type != null) result.type = type;
     if (tf != null) result.tf = tf;
     if (oid != null) result.oid = oid;
+    if (quality != null) result.quality = quality;
     return result;
   }
 
@@ -144,6 +146,8 @@ class Network extends $pb.GeneratedMessage {
         enumValues: NetworkType.values)
     ..aE<TFType>(2, _omitFieldNames ? '' : 'tf', enumValues: TFType.values)
     ..aOS(3, _omitFieldNames ? '' : 'oid')
+    ..aOM<NetQuality>(5, _omitFieldNames ? '' : 'quality',
+        subBuilder: NetQuality.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -192,6 +196,16 @@ class Network extends $pb.GeneratedMessage {
   $core.bool hasOid() => $_has(2);
   @$pb.TagNumber(3)
   void clearOid() => $_clearField(3);
+  @$pb.TagNumber(5)
+  NetQuality get quality => $_getN(3);
+  @$pb.TagNumber(5)
+  set quality(NetQuality value) => $_setField(5, value);
+  @$pb.TagNumber(5)
+  $core.bool hasQuality() => $_has(3);
+  @$pb.TagNumber(5)
+  void clearQuality() => $_clearField(5);
+  @$pb.TagNumber(5)
+  NetQuality ensureQuality() => $_ensure(3);
 }
 
 const $core.bool _omitFieldNames =

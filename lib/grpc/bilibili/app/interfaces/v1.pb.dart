@@ -779,6 +779,7 @@ class CardCheese extends $pb.GeneratedMessage {
     $fixnum.Int64? duration,
     $core.String? subtitle,
     $fixnum.Int64? state,
+    $fixnum.Int64? seasonId,
   }) {
     final result = CardCheese._();
     if (cover != null) result.cover = cover;
@@ -786,6 +787,7 @@ class CardCheese extends $pb.GeneratedMessage {
     if (duration != null) result.duration = duration;
     if (subtitle != null) result.subtitle = subtitle;
     if (state != null) result.state = state;
+    if (seasonId != null) result.seasonId = seasonId;
     return result;
   }
 
@@ -808,6 +810,7 @@ class CardCheese extends $pb.GeneratedMessage {
     ..aInt64(3, _omitFieldNames ? '' : 'duration')
     ..aOS(4, _omitFieldNames ? '' : 'subtitle')
     ..aInt64(5, _omitFieldNames ? '' : 'state')
+    ..aInt64(6, _omitFieldNames ? '' : 'seasonId')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -878,6 +881,14 @@ class CardCheese extends $pb.GeneratedMessage {
   $core.bool hasState() => $_has(4);
   @$pb.TagNumber(5)
   void clearState() => $_clearField(5);
+  @$pb.TagNumber(6)
+  $fixnum.Int64 get seasonId => $_getI64(5);
+  @$pb.TagNumber(6)
+  set seasonId($fixnum.Int64 value) => $_setInt64(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasSeasonId() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearSeasonId() => $_clearField(6);
 }
 
 /// 直播卡片
@@ -890,6 +901,8 @@ class CardLive extends $pb.GeneratedMessage {
     $core.int? status,
     $core.bool? displayAttention,
     Relation? relation,
+    $core.String? badge,
+    $core.String? coverTopText,
   }) {
     final result = CardLive._();
     if (cover != null) result.cover = cover;
@@ -899,6 +912,8 @@ class CardLive extends $pb.GeneratedMessage {
     if (status != null) result.status = status;
     if (displayAttention != null) result.displayAttention = displayAttention;
     if (relation != null) result.relation = relation;
+    if (badge != null) result.badge = badge;
+    if (coverTopText != null) result.coverTopText = coverTopText;
     return result;
   }
 
@@ -924,6 +939,8 @@ class CardLive extends $pb.GeneratedMessage {
     ..aOB(6, _omitFieldNames ? '' : 'displayAttention')
     ..aOM<Relation>(7, _omitFieldNames ? '' : 'relation',
         subBuilder: Relation.$_createMessage)
+    ..aOS(8, _omitFieldNames ? '' : 'badge')
+    ..aOS(9, _omitFieldNames ? '' : 'coverTopText')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -1017,6 +1034,22 @@ class CardLive extends $pb.GeneratedMessage {
   void clearRelation() => $_clearField(7);
   @$pb.TagNumber(7)
   Relation ensureRelation() => $_ensure(6);
+  @$pb.TagNumber(8)
+  $core.String get badge => $_getSZ(7);
+  @$pb.TagNumber(8)
+  set badge($core.String value) => $_setString(7, value);
+  @$pb.TagNumber(8)
+  $core.bool hasBadge() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearBadge() => $_clearField(8);
+  @$pb.TagNumber(9)
+  $core.String get coverTopText => $_getSZ(8);
+  @$pb.TagNumber(9)
+  set coverTopText($core.String value) => $_setString(8, value);
+  @$pb.TagNumber(9)
+  $core.bool hasCoverTopText() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearCoverTopText() => $_clearField(9);
 }
 
 /// OGV 稿件卡片
@@ -2825,6 +2858,7 @@ class DefaultWordsReq extends $pb.GeneratedMessage {
     $fixnum.Int64? refreshType,
     $core.String? userAct,
     $core.int? searchPageReturn,
+    $core.String? dislike,
   }) {
     final result = DefaultWordsReq._();
     if (from != null) result.from = from;
@@ -2842,6 +2876,7 @@ class DefaultWordsReq extends $pb.GeneratedMessage {
     if (refreshType != null) result.refreshType = refreshType;
     if (userAct != null) result.userAct = userAct;
     if (searchPageReturn != null) result.searchPageReturn = searchPageReturn;
+    if (dislike != null) result.dislike = dislike;
     return result;
   }
 
@@ -2874,6 +2909,7 @@ class DefaultWordsReq extends $pb.GeneratedMessage {
     ..aInt64(13, _omitFieldNames ? '' : 'refreshType')
     ..aOS(14, _omitFieldNames ? '' : 'userAct')
     ..aI(15, _omitFieldNames ? '' : 'searchPageReturn')
+    ..aOS(16, _omitFieldNames ? '' : 'dislike')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -3032,6 +3068,14 @@ class DefaultWordsReq extends $pb.GeneratedMessage {
   $core.bool hasSearchPageReturn() => $_has(14);
   @$pb.TagNumber(15)
   void clearSearchPageReturn() => $_clearField(15);
+  @$pb.TagNumber(16)
+  $core.String get dislike => $_getSZ(15);
+  @$pb.TagNumber(16)
+  set dislike($core.String value) => $_setString(15, value);
+  @$pb.TagNumber(16)
+  $core.bool hasDislike() => $_has(15);
+  @$pb.TagNumber(16)
+  void clearDislike() => $_clearField(16);
 }
 
 /// 历史记录删除请求参数
@@ -6262,6 +6306,12 @@ class ResultItem extends $pb.GeneratedMessage {
     NftFaceIcon? nftFaceIcon,
     $core.int? isSeniorMember,
     $core.int? isSugStyleExp,
+    $core.String? showLiveIcon,
+    $core.String? sugRef,
+    $core.String? sugRef1,
+    $core.double? sugSubType,
+    $core.int? sugQueryTag,
+    $fixnum.Int64? sugRcmdReason,
   }) {
     final result = ResultItem._();
     if (from != null) result.from = from;
@@ -6295,6 +6345,12 @@ class ResultItem extends $pb.GeneratedMessage {
     if (nftFaceIcon != null) result.nftFaceIcon = nftFaceIcon;
     if (isSeniorMember != null) result.isSeniorMember = isSeniorMember;
     if (isSugStyleExp != null) result.isSugStyleExp = isSugStyleExp;
+    if (showLiveIcon != null) result.showLiveIcon = showLiveIcon;
+    if (sugRef != null) result.sugRef = sugRef;
+    if (sugRef1 != null) result.sugRef1 = sugRef1;
+    if (sugSubType != null) result.sugSubType = sugSubType;
+    if (sugQueryTag != null) result.sugQueryTag = sugQueryTag;
+    if (sugRcmdReason != null) result.sugRcmdReason = sugRcmdReason;
     return result;
   }
 
@@ -6346,6 +6402,12 @@ class ResultItem extends $pb.GeneratedMessage {
         subBuilder: NftFaceIcon.$_createMessage)
     ..aI(30, _omitFieldNames ? '' : 'isSeniorMember')
     ..aI(31, _omitFieldNames ? '' : 'isSugStyleExp')
+    ..aOS(32, _omitFieldNames ? '' : 'showLiveIcon')
+    ..aOS(33, _omitFieldNames ? '' : 'sugRef')
+    ..aOS(34, _omitFieldNames ? '' : 'sugRef1')
+    ..aD(35, _omitFieldNames ? '' : 'sugSubType')
+    ..aI(36, _omitFieldNames ? '' : 'sugQueryTag')
+    ..aInt64(39, _omitFieldNames ? '' : 'sugRcmdReason')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -6644,6 +6706,54 @@ class ResultItem extends $pb.GeneratedMessage {
   $core.bool hasIsSugStyleExp() => $_has(30);
   @$pb.TagNumber(31)
   void clearIsSugStyleExp() => $_clearField(31);
+  @$pb.TagNumber(32)
+  $core.String get showLiveIcon => $_getSZ(31);
+  @$pb.TagNumber(32)
+  set showLiveIcon($core.String value) => $_setString(31, value);
+  @$pb.TagNumber(32)
+  $core.bool hasShowLiveIcon() => $_has(31);
+  @$pb.TagNumber(32)
+  void clearShowLiveIcon() => $_clearField(32);
+  @$pb.TagNumber(33)
+  $core.String get sugRef => $_getSZ(32);
+  @$pb.TagNumber(33)
+  set sugRef($core.String value) => $_setString(32, value);
+  @$pb.TagNumber(33)
+  $core.bool hasSugRef() => $_has(32);
+  @$pb.TagNumber(33)
+  void clearSugRef() => $_clearField(33);
+  @$pb.TagNumber(34)
+  $core.String get sugRef1 => $_getSZ(33);
+  @$pb.TagNumber(34)
+  set sugRef1($core.String value) => $_setString(33, value);
+  @$pb.TagNumber(34)
+  $core.bool hasSugRef1() => $_has(33);
+  @$pb.TagNumber(34)
+  void clearSugRef1() => $_clearField(34);
+  @$pb.TagNumber(35)
+  $core.double get sugSubType => $_getN(34);
+  @$pb.TagNumber(35)
+  set sugSubType($core.double value) => $_setDouble(34, value);
+  @$pb.TagNumber(35)
+  $core.bool hasSugSubType() => $_has(34);
+  @$pb.TagNumber(35)
+  void clearSugSubType() => $_clearField(35);
+  @$pb.TagNumber(36)
+  $core.int get sugQueryTag => $_getIZ(35);
+  @$pb.TagNumber(36)
+  set sugQueryTag($core.int value) => $_setSignedInt32(35, value);
+  @$pb.TagNumber(36)
+  $core.bool hasSugQueryTag() => $_has(35);
+  @$pb.TagNumber(36)
+  void clearSugQueryTag() => $_clearField(36);
+  @$pb.TagNumber(39)
+  $fixnum.Int64 get sugRcmdReason => $_getI64(36);
+  @$pb.TagNumber(39)
+  set sugRcmdReason($fixnum.Int64 value) => $_setInt64(36, value);
+  @$pb.TagNumber(39)
+  $core.bool hasSugRcmdReason() => $_has(36);
+  @$pb.TagNumber(39)
+  void clearSugRcmdReason() => $_clearField(39);
 }
 
 class Scores extends $pb.GeneratedMessage {
@@ -7910,12 +8020,14 @@ class SuggestionResult3Req extends $pb.GeneratedMessage {
     $core.int? highlight,
     $core.int? teenagersMode,
     $core.String? userAct,
+    $core.String? feedbackList,
   }) {
     final result = SuggestionResult3Req._();
     if (keyword != null) result.keyword = keyword;
     if (highlight != null) result.highlight = highlight;
     if (teenagersMode != null) result.teenagersMode = teenagersMode;
     if (userAct != null) result.userAct = userAct;
+    if (feedbackList != null) result.feedbackList = feedbackList;
     return result;
   }
 
@@ -7937,6 +8049,7 @@ class SuggestionResult3Req extends $pb.GeneratedMessage {
     ..aI(2, _omitFieldNames ? '' : 'highlight')
     ..aI(3, _omitFieldNames ? '' : 'teenagersMode')
     ..aOS(4, _omitFieldNames ? '' : 'userAct')
+    ..aOS(5, _omitFieldNames ? '' : 'feedbackList')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -7997,6 +8110,14 @@ class SuggestionResult3Req extends $pb.GeneratedMessage {
   $core.bool hasUserAct() => $_has(3);
   @$pb.TagNumber(4)
   void clearUserAct() => $_clearField(4);
+  @$pb.TagNumber(5)
+  $core.String get feedbackList => $_getSZ(4);
+  @$pb.TagNumber(5)
+  set feedbackList($core.String value) => $_setString(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasFeedbackList() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearFeedbackList() => $_clearField(5);
 }
 
 class Supernatant extends $pb.GeneratedMessage {

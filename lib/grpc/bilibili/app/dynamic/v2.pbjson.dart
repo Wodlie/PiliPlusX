@@ -1477,6 +1477,7 @@ const AdditionCommon$json = {
     },
     {'1': 'type', '3': 10, '4': 1, '5': 9, '10': 'type'},
     {'1': 'card_type', '3': 11, '4': 1, '5': 9, '10': 'cardType'},
+    {'1': 'badge', '3': 12, '4': 1, '5': 9, '10': 'badge'},
   ],
 };
 
@@ -1709,6 +1710,15 @@ const AdditionMusic$json = {
       '10': 'musicCard'
     },
     {'1': 'card_type', '3': 2, '4': 1, '5': 9, '10': 'cardType'},
+    {
+      '1': 'desc_text_upper',
+      '3': 3,
+      '4': 1,
+      '5': 11,
+      '6': '.bilibili.app.dynamic.v2.CoverIconWithText',
+      '10': 'descTextUpper'
+    },
+    {'1': 'badge', '3': 4, '4': 1, '5': 9, '10': 'badge'},
   ],
 };
 
@@ -2008,6 +2018,14 @@ const AdditionVotePicItem$json = {
     {'1': 'persent', '3': 5, '4': 1, '5': 1, '10': 'persent'},
     {'1': 'title', '3': 6, '4': 1, '5': 9, '10': 'title'},
     {'1': 'is_max_option', '3': 7, '4': 1, '5': 8, '10': 'isMaxOption'},
+    {
+      '1': 'draw_item',
+      '3': 8,
+      '4': 1,
+      '5': 11,
+      '6': '.bilibili.app.dynamic.v2.MdlDynDrawItem',
+      '10': 'drawItem'
+    },
   ],
 };
 
@@ -2404,6 +2422,7 @@ const BasicUserInfoV2$json = {
       '6': '.bilibili.account.service.v1.NameRender',
       '10': 'nameRender'
     },
+    {'1': 'handle', '3': 12, '4': 1, '5': 9, '10': 'handle'},
   ],
 };
 
@@ -3901,6 +3920,7 @@ const CardParagraph$json = {
       '10': 'bizType'
     },
     {'1': 'biz_id', '3': 3, '4': 1, '5': 9, '10': 'bizId'},
+    {'1': 'card_style', '3': 4, '4': 1, '5': 5, '10': 'cardStyle'},
   ],
 };
 
@@ -4821,6 +4841,7 @@ const DynAllReq$json = {
       '5': 9,
       '10': 'bubbleRecallExtraWhenShow'
     },
+    {'1': 'session_id', '3': 18, '4': 1, '5': 9, '10': 'sessionId'},
   ],
 };
 
@@ -5217,6 +5238,13 @@ const DynMixUpListViewMoreReply$json = {
       '10': 'showMoreSortTypes'
     },
     {'1': 'default_sort_type', '3': 5, '4': 1, '5': 5, '10': 'defaultSortType'},
+    {
+      '1': 'bstar_transfer_state',
+      '3': 6,
+      '4': 1,
+      '5': 8,
+      '10': 'bstarTransferState'
+    },
   ],
 };
 
@@ -5412,6 +5440,7 @@ const DynScreenTab$json = {
       '5': 8,
       '10': 'strategyShowOnPullUp'
     },
+    {'1': 'title_extra', '3': 8, '4': 1, '5': 9, '10': 'titleExtra'},
   ],
 };
 
@@ -6016,6 +6045,7 @@ const DynVideoReq$json = {
       '6': '.bilibili.app.dynamic.v2.FeedSortOptionReq',
       '10': 'reqSortOption'
     },
+    {'1': 'session_id', '3': 11, '4': 1, '5': 9, '10': 'sessionId'},
   ],
 };
 
@@ -6232,6 +6262,7 @@ const EmoteNode$json = {
       '10': 'previewNameJumpUri'
     },
     {'1': 'emote_url_dark', '3': 10, '4': 1, '5': 9, '10': 'emoteUrlDark'},
+    {'1': 'is_avatar', '3': 11, '4': 1, '5': 8, '10': 'isAvatar'},
   ],
 };
 
@@ -6537,6 +6568,14 @@ const Extend$json = {
       '5': 14,
       '6': '.bilibili.app.dynamic.v2.DynVisibilityStatus',
       '10': 'desiredVisibilityStatus'
+    },
+    {
+      '1': 'translate_state',
+      '3': 36,
+      '4': 1,
+      '5': 11,
+      '6': '.bilibili.app.dynamic.v2.TextParagraph',
+      '10': 'translateState'
     },
   ],
   '3': [Extend_HistoryReportEntry$json],
@@ -6948,6 +6987,7 @@ const GoodsItem$json = {
       '5': 9,
       '10': 'cmCachePassthrough'
     },
+    {'1': 'price_suffix', '3': 17, '4': 1, '5': 9, '10': 'priceSuffix'},
   ],
 };
 
@@ -7109,6 +7149,16 @@ const ImgInlineCfg$json = {
       '5': 11,
       '6': '.bilibili.app.dynamic.v2.Colors',
       '10': 'color'
+    },
+    {'1': 'round_radius', '3': 4, '4': 1, '5': 5, '10': 'roundRadius'},
+    {'1': 'border_width', '3': 5, '4': 1, '5': 1, '10': 'borderWidth'},
+    {
+      '1': 'border_color',
+      '3': 6,
+      '4': 1,
+      '5': 11,
+      '6': '.bilibili.app.dynamic.v2.Colors',
+      '10': 'borderColor'
     },
   ],
 };
@@ -7582,6 +7632,15 @@ const LinkNode$json = {
       '6': '.bilibili.app.dynamic.v2.MdlDynDraw',
       '10': 'linkPics'
     },
+    {
+      '1': 'rich_bg_color',
+      '3': 17,
+      '4': 1,
+      '5': 11,
+      '6': '.bilibili.app.dynamic.v2.Colors',
+      '10': 'richBgColor'
+    },
+    {'1': 'reference_number', '3': 18, '4': 1, '5': 3, '10': 'referenceNumber'},
   ],
 };
 
@@ -8330,6 +8389,7 @@ const MdlDynDrawItem$json = {
     {'1': 'is_live_photo', '3': 7, '4': 1, '5': 8, '10': 'isLivePhoto'},
     {'1': 'live_video_url', '3': 8, '4': 1, '5': 9, '10': 'liveVideoUrl'},
     {'1': 'live_video_size', '3': 9, '4': 1, '5': 1, '10': 'liveVideoSize'},
+    {'1': 'is_from_comment', '3': 11, '4': 1, '5': 8, '10': 'isFromComment'},
   ],
 };
 
@@ -9697,6 +9757,14 @@ const ModuleAuthor$json = {
       '5': 11,
       '6': '.bilibili.app.dynamic.v2.AuthorBadge',
       '10': 'authorBadge'
+    },
+    {
+      '1': 'handle_ptime_text',
+      '3': 18,
+      '4': 1,
+      '5': 11,
+      '6': '.bilibili.app.dynamic.v2.OneLineText',
+      '10': 'handlePtimeText'
     },
   ],
 };
@@ -11808,6 +11876,14 @@ const OnlyFansProperty$json = {
       '5': 9,
       '10': 'embedCashierLink'
     },
+    {'1': 'has_preview', '3': 5, '4': 1, '5': 8, '10': 'hasPreview'},
+    {
+      '1': 'disable_auto_paywall_popup',
+      '3': 6,
+      '4': 1,
+      '5': 8,
+      '10': 'disableAutoPaywallPopup'
+    },
   ],
 };
 
@@ -11881,6 +11957,7 @@ const OpusCollection$json = {
       '6': '.bilibili.app.dynamic.v2.OpusCollectionItem',
       '10': 'allItems'
     },
+    {'1': 'image_url', '3': 6, '4': 1, '5': 9, '10': 'imageUrl'},
   ],
 };
 
@@ -12189,6 +12266,7 @@ const OpusDetailReq$json = {
     },
     {'1': 'from', '3': 14, '4': 1, '5': 9, '10': 'from'},
     {'1': 'pattern', '3': 15, '4': 1, '5': 9, '10': 'pattern'},
+    {'1': 'from_spmid', '3': 18, '4': 1, '5': 9, '10': 'fromSpmid'},
   ],
 };
 
@@ -14057,6 +14135,7 @@ const ThreePointDynEdit$json = {
     {'1': 'origin_id', '3': 2, '4': 1, '5': 3, '10': 'originId'},
     {'1': 'is_origin_deleted', '3': 3, '4': 1, '5': 8, '10': 'isOriginDeleted'},
     {'1': 'url', '3': 4, '4': 1, '5': 9, '10': 'url'},
+    {'1': 'guide_toast', '3': 5, '4': 1, '5': 9, '10': 'guideToast'},
   ],
 };
 
@@ -14972,6 +15051,7 @@ const UpListItem$json = {
       '6': '.bilibili.app.dynamic.v2.UpListTextBadge',
       '10': 'textBadge'
     },
+    {'1': 'handle', '3': 21, '4': 1, '5': 9, '10': 'handle'},
   ],
 };
 
@@ -15117,6 +15197,7 @@ const UserInfo$json = {
       '6': '.bilibili.account.service.v1.NameRender',
       '10': 'nameRender'
     },
+    {'1': 'handle', '3': 18, '4': 1, '5': 9, '10': 'handle'},
   ],
 };
 
@@ -15535,6 +15616,7 @@ const WordNode$json = {
       '10': 'underlineStyle'
     },
     {'1': 'font_level', '3': 7, '4': 1, '5': 9, '10': 'fontLevel'},
+    {'1': 'font_weight', '3': 8, '4': 1, '5': 5, '10': 'fontWeight'},
   ],
   '3': [WordNode_UnderlineStyle$json, WordNode_WordNodeStyle$json],
 };

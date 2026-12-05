@@ -267,6 +267,7 @@ const OgvSwitch$json = {
     },
     {'1': 'hide_ep_vv_vt_dm', '3': 5, '4': 1, '5': 5, '10': 'hideEpVvVtDm'},
     {'1': 'follow_guide', '3': 6, '4': 1, '5': 5, '10': 'followGuide'},
+    {'1': 'hide_post_review', '3': 7, '4': 1, '5': 5, '10': 'hidePostReview'},
   ],
 };
 

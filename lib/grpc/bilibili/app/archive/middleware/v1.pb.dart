@@ -29,6 +29,8 @@ class PlayerArgs extends $pb.GeneratedMessage {
     $fixnum.Int64? forceHost,
     $fixnum.Int64? voiceBalance,
     QnPolicy? qnPolicy,
+    $fixnum.Int64? clientAttr,
+    $fixnum.Int64? softFnval,
   }) {
     final result = PlayerArgs._();
     if (qn != null) result.qn = qn;
@@ -37,6 +39,8 @@ class PlayerArgs extends $pb.GeneratedMessage {
     if (forceHost != null) result.forceHost = forceHost;
     if (voiceBalance != null) result.voiceBalance = voiceBalance;
     if (qnPolicy != null) result.qnPolicy = qnPolicy;
+    if (clientAttr != null) result.clientAttr = clientAttr;
+    if (softFnval != null) result.softFnval = softFnval;
     return result;
   }
 
@@ -61,6 +65,8 @@ class PlayerArgs extends $pb.GeneratedMessage {
     ..aInt64(5, _omitFieldNames ? '' : 'voiceBalance')
     ..aE<QnPolicy>(6, _omitFieldNames ? '' : 'qnPolicy',
         enumValues: QnPolicy.values)
+    ..aInt64(7, _omitFieldNames ? '' : 'clientAttr')
+    ..aInt64(9, _omitFieldNames ? '' : 'softFnval')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -136,6 +142,22 @@ class PlayerArgs extends $pb.GeneratedMessage {
   $core.bool hasQnPolicy() => $_has(5);
   @$pb.TagNumber(6)
   void clearQnPolicy() => $_clearField(6);
+  @$pb.TagNumber(7)
+  $fixnum.Int64 get clientAttr => $_getI64(6);
+  @$pb.TagNumber(7)
+  set clientAttr($fixnum.Int64 value) => $_setInt64(6, value);
+  @$pb.TagNumber(7)
+  $core.bool hasClientAttr() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearClientAttr() => $_clearField(7);
+  @$pb.TagNumber(9)
+  $fixnum.Int64 get softFnval => $_getI64(7);
+  @$pb.TagNumber(9)
+  set softFnval($fixnum.Int64 value) => $_setInt64(7, value);
+  @$pb.TagNumber(9)
+  $core.bool hasSoftFnval() => $_has(7);
+  @$pb.TagNumber(9)
+  void clearSoftFnval() => $_clearField(9);
 }
 
 const $core.bool _omitFieldNames =

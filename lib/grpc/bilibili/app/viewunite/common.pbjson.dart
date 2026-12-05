@@ -777,6 +777,8 @@ const ActivityReserve$json = {
       '6': '.bilibili.app.viewunite.common.ReserveButton',
       '10': 'button'
     },
+    {'1': 'ep_count_desc', '3': 5, '4': 1, '5': 9, '10': 'epCountDesc'},
+    {'1': 'pre_title', '3': 6, '4': 1, '5': 9, '10': 'preTitle'},
   ],
 };
 
@@ -1211,6 +1213,7 @@ const CardBasicInfo$json = {
       '6': '.bilibili.app.viewunite.common.CoverDimension',
       '10': 'dimension'
     },
+    {'1': 'translated_title', '3': 18, '4': 1, '5': 9, '10': 'translatedTitle'},
   ],
 };
 
@@ -1646,6 +1649,7 @@ const DescV2$json = {
     },
     {'1': 'uri', '3': 3, '4': 1, '5': 9, '10': 'uri'},
     {'1': 'rid', '3': 4, '4': 1, '5': 3, '10': 'rid'},
+    {'1': 'need_highlight', '3': 5, '4': 1, '5': 8, '10': 'needHighlight'},
   ],
 };
 
@@ -2186,6 +2190,7 @@ const LiveOrder$json = {
       '6': '.bilibili.app.viewunite.common.ReserveCalendarInfo',
       '10': 'reserveCalendarInfo'
     },
+    {'1': 'business', '3': 7, '4': 1, '5': 9, '10': 'business'},
   ],
 };
 
@@ -2904,6 +2909,11 @@ const OgvIntroduction$json = {
     {'1': 'score_night_color', '3': 5, '4': 1, '5': 9, '10': 'scoreNightColor'},
     {'1': 'text_color', '3': 6, '4': 1, '5': 9, '10': 'textColor'},
     {'1': 'text_night_color', '3': 7, '4': 1, '5': 9, '10': 'textNightColor'},
+    {'1': 'season_type_name', '3': 8, '4': 1, '5': 9, '10': 'seasonTypeName'},
+    {'1': 'areas', '3': 9, '4': 1, '5': 9, '10': 'areas'},
+    {'1': 'styles', '3': 10, '4': 1, '5': 9, '10': 'styles'},
+    {'1': 'alias', '3': 11, '4': 1, '5': 9, '10': 'alias'},
+    {'1': 'overview', '3': 12, '4': 1, '5': 9, '10': 'overview'},
   ],
 };
 
@@ -3186,6 +3196,7 @@ const Owner$json = {
       '6': '.bilibili.account.service.v1.NameRender',
       '10': 'nameRender'
     },
+    {'1': 'handle', '3': 19, '4': 1, '5': 9, '10': 'handle'},
   ],
 };
 
@@ -3756,6 +3767,8 @@ const PugvSeasonPrimaryBadge$json = {
     {'1': 'icon', '3': 1, '4': 1, '5': 9, '10': 'icon'},
     {'1': 'link', '3': 2, '4': 1, '5': 9, '10': 'link'},
     {'1': 'night_icon', '3': 3, '4': 1, '5': 9, '10': 'nightIcon'},
+    {'1': 'width', '3': 5, '4': 1, '5': 5, '10': 'width'},
+    {'1': 'height', '3': 6, '4': 1, '5': 5, '10': 'height'},
   ],
 };
 
@@ -5344,6 +5357,8 @@ const Rights$json = {
     {'1': 'allow_dm', '3': 5, '4': 1, '5': 5, '10': 'allowDm'},
     {'1': 'allow_demand', '3': 6, '4': 1, '5': 5, '10': 'allowDemand'},
     {'1': 'area_limit', '3': 7, '4': 1, '5': 5, '10': 'areaLimit'},
+    {'1': 'cache_auth', '3': 8, '4': 1, '5': 5, '10': 'cacheAuth'},
+    {'1': 'cache_auth_reason', '3': 9, '4': 1, '5': 9, '10': 'cacheAuthReason'},
   ],
 };
 
@@ -6651,6 +6666,13 @@ const ViewEpisode$json = {
     },
     {'1': 'section_type', '3': 43, '4': 1, '5': 5, '10': 'sectionType'},
     {'1': 'show_title', '3': 44, '4': 1, '5': 9, '10': 'showTitle'},
+    {
+      '1': 'bottom_right_badge',
+      '3': 45,
+      '4': 1,
+      '5': 5,
+      '10': 'bottomRightBadge'
+    },
   ],
   '3': [ViewEpisode_ReportEntry$json],
 };

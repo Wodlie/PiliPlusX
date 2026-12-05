@@ -654,6 +654,7 @@ class OgvSwitch extends $pb.GeneratedMessage {
     $core.int? enableShowVtInfo,
     $core.int? hideEpVvVtDm,
     $core.int? followGuide,
+    $core.int? hidePostReview,
   }) {
     final result = OgvSwitch._();
     if (reduceShortTitleSpacing != null)
@@ -665,6 +666,7 @@ class OgvSwitch extends $pb.GeneratedMessage {
     if (enableShowVtInfo != null) result.enableShowVtInfo = enableShowVtInfo;
     if (hideEpVvVtDm != null) result.hideEpVvVtDm = hideEpVvVtDm;
     if (followGuide != null) result.followGuide = followGuide;
+    if (hidePostReview != null) result.hidePostReview = hidePostReview;
     return result;
   }
 
@@ -688,6 +690,7 @@ class OgvSwitch extends $pb.GeneratedMessage {
     ..aI(4, _omitFieldNames ? '' : 'enableShowVtInfo')
     ..aI(5, _omitFieldNames ? '' : 'hideEpVvVtDm')
     ..aI(6, _omitFieldNames ? '' : 'followGuide')
+    ..aI(7, _omitFieldNames ? '' : 'hidePostReview')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -764,6 +767,14 @@ class OgvSwitch extends $pb.GeneratedMessage {
   $core.bool hasFollowGuide() => $_has(5);
   @$pb.TagNumber(6)
   void clearFollowGuide() => $_clearField(6);
+  @$pb.TagNumber(7)
+  $core.int get hidePostReview => $_getIZ(6);
+  @$pb.TagNumber(7)
+  set hidePostReview($core.int value) => $_setSignedInt32(6, value);
+  @$pb.TagNumber(7)
+  $core.bool hasHidePostReview() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearHidePostReview() => $_clearField(7);
 }
 
 class PlayFloatLayerActivity extends $pb.GeneratedMessage {

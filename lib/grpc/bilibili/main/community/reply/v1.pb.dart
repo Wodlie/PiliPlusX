@@ -5958,12 +5958,14 @@ class OgvGradeCard extends $pb.GeneratedMessage {
     $core.String? subTitle,
     $core.String? buttonText,
     $core.String? gotoUrl,
+    $core.String? reportParam,
   }) {
     final result = OgvGradeCard._();
     if (title != null) result.title = title;
     if (subTitle != null) result.subTitle = subTitle;
     if (buttonText != null) result.buttonText = buttonText;
     if (gotoUrl != null) result.gotoUrl = gotoUrl;
+    if (reportParam != null) result.reportParam = reportParam;
     return result;
   }
 
@@ -5985,6 +5987,7 @@ class OgvGradeCard extends $pb.GeneratedMessage {
     ..aOS(2, _omitFieldNames ? '' : 'subTitle')
     ..aOS(3, _omitFieldNames ? '' : 'buttonText')
     ..aOS(4, _omitFieldNames ? '' : 'gotoUrl')
+    ..aOS(5, _omitFieldNames ? '' : 'reportParam')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -6044,6 +6047,14 @@ class OgvGradeCard extends $pb.GeneratedMessage {
   $core.bool hasGotoUrl() => $_has(3);
   @$pb.TagNumber(4)
   void clearGotoUrl() => $_clearField(4);
+  @$pb.TagNumber(5)
+  $core.String get reportParam => $_getSZ(4);
+  @$pb.TagNumber(5)
+  set reportParam($core.String value) => $_setString(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasReportParam() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearReportParam() => $_clearField(5);
 }
 
 class Operation extends $pb.GeneratedMessage {
@@ -6534,6 +6545,7 @@ class Picture extends $pb.GeneratedMessage {
     $core.double? imgSize,
     $core.String? topRightIcon,
     $core.bool? playGifThumbnail,
+    $core.String? itemId,
   }) {
     final result = Picture._();
     if (imgSrc != null) result.imgSrc = imgSrc;
@@ -6542,6 +6554,7 @@ class Picture extends $pb.GeneratedMessage {
     if (imgSize != null) result.imgSize = imgSize;
     if (topRightIcon != null) result.topRightIcon = topRightIcon;
     if (playGifThumbnail != null) result.playGifThumbnail = playGifThumbnail;
+    if (itemId != null) result.itemId = itemId;
     return result;
   }
 
@@ -6565,6 +6578,7 @@ class Picture extends $pb.GeneratedMessage {
     ..aD(4, _omitFieldNames ? '' : 'imgSize')
     ..aOS(5, _omitFieldNames ? '' : 'topRightIcon')
     ..aOB(6, _omitFieldNames ? '' : 'playGifThumbnail')
+    ..aOS(8, _omitFieldNames ? '' : 'itemId')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -6640,6 +6654,14 @@ class Picture extends $pb.GeneratedMessage {
   $core.bool hasPlayGifThumbnail() => $_has(5);
   @$pb.TagNumber(6)
   void clearPlayGifThumbnail() => $_clearField(6);
+  @$pb.TagNumber(8)
+  $core.String get itemId => $_getSZ(6);
+  @$pb.TagNumber(8)
+  set itemId($core.String value) => $_setString(6, value);
+  @$pb.TagNumber(8)
+  $core.bool hasItemId() => $_has(6);
+  @$pb.TagNumber(8)
+  void clearItemId() => $_clearField(8);
 }
 
 class PictureListReq extends $pb.GeneratedMessage {
@@ -8445,6 +8467,7 @@ class ReplyControl extends $pb.GeneratedMessage {
     ReplyControl_InsertEffect? insertEffect,
     TranslationSwitch? translationSwitch,
     $core.bool? showTranslation,
+    $core.String? supportShare,
   }) {
     final result = ReplyControl._();
     if (action != null) result.action = action;
@@ -8486,6 +8509,7 @@ class ReplyControl extends $pb.GeneratedMessage {
     if (insertEffect != null) result.insertEffect = insertEffect;
     if (translationSwitch != null) result.translationSwitch = translationSwitch;
     if (showTranslation != null) result.showTranslation = showTranslation;
+    if (supportShare != null) result.supportShare = supportShare;
     return result;
   }
 
@@ -8548,6 +8572,7 @@ class ReplyControl extends $pb.GeneratedMessage {
     ..aE<TranslationSwitch>(37, _omitFieldNames ? '' : 'translationSwitch',
         enumValues: TranslationSwitch.values)
     ..aOB(100, _omitFieldNames ? '' : 'showTranslation')
+    ..aOS(38, _omitFieldNames ? '' : 'supportShare')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -8917,6 +8942,14 @@ class ReplyControl extends $pb.GeneratedMessage {
   $core.bool hasShowTranslation() => $_has(37);
   @$pb.TagNumber(100)
   void clearShowTranslation() => $_clearField(100);
+  @$pb.TagNumber(38)
+  $core.String get supportShare => $_getSZ(38);
+  @$pb.TagNumber(38)
+  set supportShare($core.String value) => $_setString(38, value);
+  @$pb.TagNumber(38)
+  $core.bool hasSupportShare() => $_has(38);
+  @$pb.TagNumber(38)
+  void clearSupportShare() => $_clearField(38);
 }
 
 class ReplyExtra extends $pb.GeneratedMessage {
@@ -11722,11 +11755,13 @@ class ShareReplyMaterialReq extends $pb.GeneratedMessage {
     $fixnum.Int64? oid,
     $fixnum.Int64? type,
     $fixnum.Int64? rpid,
+    $core.bool? needTranslate,
   }) {
     final result = ShareReplyMaterialReq._();
     if (oid != null) result.oid = oid;
     if (type != null) result.type = type;
     if (rpid != null) result.rpid = rpid;
+    if (needTranslate != null) result.needTranslate = needTranslate;
     return result;
   }
 
@@ -11747,6 +11782,7 @@ class ShareReplyMaterialReq extends $pb.GeneratedMessage {
     ..aInt64(1, _omitFieldNames ? '' : 'oid')
     ..aInt64(2, _omitFieldNames ? '' : 'type')
     ..aInt64(3, _omitFieldNames ? '' : 'rpid')
+    ..aOB(4, _omitFieldNames ? '' : 'needTranslate')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -11799,6 +11835,14 @@ class ShareReplyMaterialReq extends $pb.GeneratedMessage {
   $core.bool hasRpid() => $_has(2);
   @$pb.TagNumber(3)
   void clearRpid() => $_clearField(3);
+  @$pb.TagNumber(4)
+  $core.bool get needTranslate => $_getBF(3);
+  @$pb.TagNumber(4)
+  set needTranslate($core.bool value) => $_setBool(3, value);
+  @$pb.TagNumber(4)
+  $core.bool hasNeedTranslate() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearNeedTranslate() => $_clearField(4);
 }
 
 class ShareReplyMaterialResp_ArchiveMaterial extends $pb.GeneratedMessage {
@@ -12291,6 +12335,13 @@ class ShareReplyMaterialResp extends $pb.GeneratedMessage {
     $core.String? shareTimeText,
     $core.String? biliLogoIcon,
     ShareReplyMaterialResp_ExtraData? extra,
+    $core.String? fromSubjectTypeText,
+    $core.String? openAppTextSubtitle,
+    $core.String? bgColor,
+    $core.String? contentBgColor,
+    $core.String? contentAnchorImage,
+    ReplyInfo? reply,
+    ReplyInfo? parentReply,
   }) {
     final result = ShareReplyMaterialResp._();
     if (subjectMaterial != null) result.subjectMaterial = subjectMaterial;
@@ -12300,6 +12351,16 @@ class ShareReplyMaterialResp extends $pb.GeneratedMessage {
     if (shareTimeText != null) result.shareTimeText = shareTimeText;
     if (biliLogoIcon != null) result.biliLogoIcon = biliLogoIcon;
     if (extra != null) result.extra = extra;
+    if (fromSubjectTypeText != null)
+      result.fromSubjectTypeText = fromSubjectTypeText;
+    if (openAppTextSubtitle != null)
+      result.openAppTextSubtitle = openAppTextSubtitle;
+    if (bgColor != null) result.bgColor = bgColor;
+    if (contentBgColor != null) result.contentBgColor = contentBgColor;
+    if (contentAnchorImage != null)
+      result.contentAnchorImage = contentAnchorImage;
+    if (reply != null) result.reply = reply;
+    if (parentReply != null) result.parentReply = parentReply;
     return result;
   }
 
@@ -12327,6 +12388,15 @@ class ShareReplyMaterialResp extends $pb.GeneratedMessage {
     ..aOS(6, _omitFieldNames ? '' : 'biliLogoIcon')
     ..aOM<ShareReplyMaterialResp_ExtraData>(7, _omitFieldNames ? '' : 'extra',
         subBuilder: ShareReplyMaterialResp_ExtraData.$_createMessage)
+    ..aOS(8, _omitFieldNames ? '' : 'fromSubjectTypeText')
+    ..aOS(9, _omitFieldNames ? '' : 'openAppTextSubtitle')
+    ..aOS(10, _omitFieldNames ? '' : 'bgColor')
+    ..aOS(11, _omitFieldNames ? '' : 'contentBgColor')
+    ..aOS(12, _omitFieldNames ? '' : 'contentAnchorImage')
+    ..aOM<ReplyInfo>(14, _omitFieldNames ? '' : 'reply',
+        subBuilder: ReplyInfo.$_createMessage)
+    ..aOM<ReplyInfo>(15, _omitFieldNames ? '' : 'parentReply',
+        subBuilder: ReplyInfo.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -12420,6 +12490,66 @@ class ShareReplyMaterialResp extends $pb.GeneratedMessage {
   void clearExtra() => $_clearField(7);
   @$pb.TagNumber(7)
   ShareReplyMaterialResp_ExtraData ensureExtra() => $_ensure(6);
+  @$pb.TagNumber(8)
+  $core.String get fromSubjectTypeText => $_getSZ(7);
+  @$pb.TagNumber(8)
+  set fromSubjectTypeText($core.String value) => $_setString(7, value);
+  @$pb.TagNumber(8)
+  $core.bool hasFromSubjectTypeText() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearFromSubjectTypeText() => $_clearField(8);
+  @$pb.TagNumber(9)
+  $core.String get openAppTextSubtitle => $_getSZ(8);
+  @$pb.TagNumber(9)
+  set openAppTextSubtitle($core.String value) => $_setString(8, value);
+  @$pb.TagNumber(9)
+  $core.bool hasOpenAppTextSubtitle() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearOpenAppTextSubtitle() => $_clearField(9);
+  @$pb.TagNumber(10)
+  $core.String get bgColor => $_getSZ(9);
+  @$pb.TagNumber(10)
+  set bgColor($core.String value) => $_setString(9, value);
+  @$pb.TagNumber(10)
+  $core.bool hasBgColor() => $_has(9);
+  @$pb.TagNumber(10)
+  void clearBgColor() => $_clearField(10);
+  @$pb.TagNumber(11)
+  $core.String get contentBgColor => $_getSZ(10);
+  @$pb.TagNumber(11)
+  set contentBgColor($core.String value) => $_setString(10, value);
+  @$pb.TagNumber(11)
+  $core.bool hasContentBgColor() => $_has(10);
+  @$pb.TagNumber(11)
+  void clearContentBgColor() => $_clearField(11);
+  @$pb.TagNumber(12)
+  $core.String get contentAnchorImage => $_getSZ(11);
+  @$pb.TagNumber(12)
+  set contentAnchorImage($core.String value) => $_setString(11, value);
+  @$pb.TagNumber(12)
+  $core.bool hasContentAnchorImage() => $_has(11);
+  @$pb.TagNumber(12)
+  void clearContentAnchorImage() => $_clearField(12);
+  @$pb.TagNumber(14)
+  ReplyInfo get reply => $_getN(12);
+  @$pb.TagNumber(14)
+  set reply(ReplyInfo value) => $_setField(14, value);
+  @$pb.TagNumber(14)
+  $core.bool hasReply() => $_has(12);
+  @$pb.TagNumber(14)
+  void clearReply() => $_clearField(14);
+  @$pb.TagNumber(14)
+  ReplyInfo ensureReply() => $_ensure(12);
+  @$pb.TagNumber(15)
+  ReplyInfo get parentReply => $_getN(13);
+  @$pb.TagNumber(15)
+  set parentReply(ReplyInfo value) => $_setField(15, value);
+  @$pb.TagNumber(15)
+  $core.bool hasParentReply() => $_has(13);
+  @$pb.TagNumber(15)
+  void clearParentReply() => $_clearField(15);
+  @$pb.TagNumber(15)
+  ReplyInfo ensureParentReply() => $_ensure(13);
 }
 
 class ShareReplyTopic extends $pb.GeneratedMessage {

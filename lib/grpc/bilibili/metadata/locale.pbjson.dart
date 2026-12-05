@@ -40,6 +40,15 @@ const Locale$json = {
     {'1': 'utc_offset', '3': 5, '4': 1, '5': 9, '10': 'utcOffset'},
     {'1': 'is_daylight_time', '3': 6, '4': 1, '5': 8, '10': 'isDaylightTime'},
     {'1': 'always_translate', '3': 7, '4': 1, '5': 8, '10': 'alwaysTranslate'},
+    {'1': 'store_country', '3': 8, '4': 1, '5': 9, '10': 'storeCountry'},
+    {'1': 'store_currency', '3': 9, '4': 1, '5': 9, '10': 'storeCurrency'},
+    {
+      '1': 'store_pay_channel',
+      '3': 10,
+      '4': 1,
+      '5': 9,
+      '10': 'storePayChannel'
+    },
   ],
 };
 

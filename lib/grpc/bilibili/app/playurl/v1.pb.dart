@@ -5086,6 +5086,7 @@ class StreamInfo extends $pb.GeneratedMessage {
     Scheme? scheme,
     $core.bool? supportDrm,
     $core.bool? hasPreview,
+    $fixnum.Int64? extendAttribute,
   }) {
     final result = StreamInfo._();
     if (quality != null) result.quality = quality;
@@ -5106,6 +5107,7 @@ class StreamInfo extends $pb.GeneratedMessage {
     if (scheme != null) result.scheme = scheme;
     if (supportDrm != null) result.supportDrm = supportDrm;
     if (hasPreview != null) result.hasPreview = hasPreview;
+    if (extendAttribute != null) result.extendAttribute = extendAttribute;
     return result;
   }
 
@@ -5144,6 +5146,7 @@ class StreamInfo extends $pb.GeneratedMessage {
         subBuilder: Scheme.$_createMessage)
     ..aOB(17, _omitFieldNames ? '' : 'supportDrm')
     ..aOB(18, _omitFieldNames ? '' : 'hasPreview')
+    ..aInt64(19, _omitFieldNames ? '' : 'extendAttribute')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -5331,6 +5334,14 @@ class StreamInfo extends $pb.GeneratedMessage {
   $core.bool hasHasPreview() => $_has(17);
   @$pb.TagNumber(18)
   void clearHasPreview() => $_clearField(18);
+  @$pb.TagNumber(19)
+  $fixnum.Int64 get extendAttribute => $_getI64(18);
+  @$pb.TagNumber(19)
+  set extendAttribute($fixnum.Int64 value) => $_setInt64(18, value);
+  @$pb.TagNumber(19)
+  $core.bool hasExtendAttribute() => $_has(18);
+  @$pb.TagNumber(19)
+  void clearExtendAttribute() => $_clearField(19);
 }
 
 class StreamLimit extends $pb.GeneratedMessage {

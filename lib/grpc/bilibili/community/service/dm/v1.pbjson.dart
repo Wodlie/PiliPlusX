@@ -1073,6 +1073,13 @@ const DanmuPlayerConfig$json = {
       '5': 8,
       '10': 'playerDanmakuPeopleProof'
     },
+    {
+      '1': 'player_danmaku_switch_state',
+      '3': 29,
+      '4': 1,
+      '5': 5,
+      '10': 'playerDanmakuSwitchState'
+    },
   ],
   '3': [DanmuPlayerConfig_PlayerDanmakuAiRecommendedLevelV2MapEntry$json],
 };
@@ -1638,6 +1645,14 @@ const DmPlayerConfigReq$json = {
       '6': '.bilibili.community.service.dm.v1.PlayerDanmakuPeopleProof',
       '10': 'peopleProof'
     },
+    {
+      '1': 'switch_state',
+      '3': 27,
+      '4': 1,
+      '5': 11,
+      '6': '.bilibili.community.service.dm.v1.PlayerDanmakuPeopleProof',
+      '10': 'switchState'
+    },
   ],
 };
 
@@ -2075,6 +2090,8 @@ const DmViewReq$json = {
     {'1': 'spmid', '3': 4, '4': 1, '5': 9, '10': 'spmid'},
     {'1': 'is_hard_boot', '3': 5, '4': 1, '5': 5, '10': 'isHardBoot'},
     {'1': 'context_ext', '3': 6, '4': 1, '5': 9, '10': 'contextExt'},
+    {'1': 'cur_language', '3': 7, '4': 1, '5': 9, '10': 'curLanguage'},
+    {'1': 'without_subtitle', '3': 9, '4': 1, '5': 8, '10': 'withoutSubtitle'},
   ],
 };
 

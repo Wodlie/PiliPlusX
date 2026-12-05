@@ -607,6 +607,7 @@ class Base extends $pb.GeneratedMessage {
     ThreePointV4? threePointV4,
     UpArgs? upArgs,
     $core.String? trackId,
+    $core.String? translatedTitle,
   }) {
     final result = Base._();
     if (cardType != null) result.cardType = cardType;
@@ -629,6 +630,7 @@ class Base extends $pb.GeneratedMessage {
     if (threePointV4 != null) result.threePointV4 = threePointV4;
     if (upArgs != null) result.upArgs = upArgs;
     if (trackId != null) result.trackId = trackId;
+    if (translatedTitle != null) result.translatedTitle = translatedTitle;
     return result;
   }
 
@@ -676,6 +678,7 @@ class Base extends $pb.GeneratedMessage {
     ..aOM<UpArgs>(19, _omitFieldNames ? '' : 'upArgs',
         subBuilder: UpArgs.$_createMessage)
     ..aOS(20, _omitFieldNames ? '' : 'trackId')
+    ..aOS(21, _omitFieldNames ? '' : 'translatedTitle')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -881,6 +884,14 @@ class Base extends $pb.GeneratedMessage {
   $core.bool hasTrackId() => $_has(19);
   @$pb.TagNumber(20)
   void clearTrackId() => $_clearField(20);
+  @$pb.TagNumber(21)
+  $core.String get translatedTitle => $_getSZ(20);
+  @$pb.TagNumber(21)
+  set translatedTitle($core.String value) => $_setString(20, value);
+  @$pb.TagNumber(21)
+  $core.bool hasTranslatedTitle() => $_has(20);
+  @$pb.TagNumber(21)
+  void clearTranslatedTitle() => $_clearField(21);
 }
 
 class Bubble extends $pb.GeneratedMessage {

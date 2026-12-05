@@ -873,12 +873,16 @@ class ActivityReserve extends $pb.GeneratedMessage {
     StatInfo? vt,
     StatInfo? danmaku,
     ReserveButton? button,
+    $core.String? epCountDesc,
+    $core.String? preTitle,
   }) {
     final result = ActivityReserve._();
     if (title != null) result.title = title;
     if (vt != null) result.vt = vt;
     if (danmaku != null) result.danmaku = danmaku;
     if (button != null) result.button = button;
+    if (epCountDesc != null) result.epCountDesc = epCountDesc;
+    if (preTitle != null) result.preTitle = preTitle;
     return result;
   }
 
@@ -903,6 +907,8 @@ class ActivityReserve extends $pb.GeneratedMessage {
         subBuilder: StatInfo.$_createMessage)
     ..aOM<ReserveButton>(4, _omitFieldNames ? '' : 'button',
         subBuilder: ReserveButton.$_createMessage)
+    ..aOS(5, _omitFieldNames ? '' : 'epCountDesc')
+    ..aOS(6, _omitFieldNames ? '' : 'preTitle')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -968,6 +974,22 @@ class ActivityReserve extends $pb.GeneratedMessage {
   void clearButton() => $_clearField(4);
   @$pb.TagNumber(4)
   ReserveButton ensureButton() => $_ensure(3);
+  @$pb.TagNumber(5)
+  $core.String get epCountDesc => $_getSZ(4);
+  @$pb.TagNumber(5)
+  set epCountDesc($core.String value) => $_setString(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasEpCountDesc() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearEpCountDesc() => $_clearField(5);
+  @$pb.TagNumber(6)
+  $core.String get preTitle => $_getSZ(5);
+  @$pb.TagNumber(6)
+  set preTitle($core.String value) => $_setString(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasPreTitle() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearPreTitle() => $_clearField(6);
 }
 
 class ActivityResource extends $pb.GeneratedMessage {
@@ -2567,6 +2589,7 @@ class CardBasicInfo extends $pb.GeneratedMessage {
     $core.String? reportFlowData,
     $core.String? coverRightText,
     CoverDimension? dimension,
+    $core.String? translatedTitle,
   }) {
     final result = CardBasicInfo._();
     if (title != null) result.title = title;
@@ -2586,6 +2609,7 @@ class CardBasicInfo extends $pb.GeneratedMessage {
     if (reportFlowData != null) result.reportFlowData = reportFlowData;
     if (coverRightText != null) result.coverRightText = coverRightText;
     if (dimension != null) result.dimension = dimension;
+    if (translatedTitle != null) result.translatedTitle = translatedTitle;
     return result;
   }
 
@@ -2622,6 +2646,7 @@ class CardBasicInfo extends $pb.GeneratedMessage {
     ..aOS(16, _omitFieldNames ? '' : 'coverRightText')
     ..aOM<CoverDimension>(17, _omitFieldNames ? '' : 'dimension',
         subBuilder: CoverDimension.$_createMessage)
+    ..aOS(18, _omitFieldNames ? '' : 'translatedTitle')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -2802,6 +2827,14 @@ class CardBasicInfo extends $pb.GeneratedMessage {
   void clearDimension() => $_clearField(17);
   @$pb.TagNumber(17)
   CoverDimension ensureDimension() => $_ensure(16);
+  @$pb.TagNumber(18)
+  $core.String get translatedTitle => $_getSZ(17);
+  @$pb.TagNumber(18)
+  set translatedTitle($core.String value) => $_setString(17, value);
+  @$pb.TagNumber(18)
+  $core.bool hasTranslatedTitle() => $_has(17);
+  @$pb.TagNumber(18)
+  void clearTranslatedTitle() => $_clearField(18);
 }
 
 class CardStyle extends $pb.GeneratedMessage {
@@ -4145,12 +4178,14 @@ class DescV2 extends $pb.GeneratedMessage {
     DescType? type,
     $core.String? uri,
     $fixnum.Int64? rid,
+    $core.bool? needHighlight,
   }) {
     final result = DescV2._();
     if (text != null) result.text = text;
     if (type != null) result.type = type;
     if (uri != null) result.uri = uri;
     if (rid != null) result.rid = rid;
+    if (needHighlight != null) result.needHighlight = needHighlight;
     return result;
   }
 
@@ -4173,6 +4208,7 @@ class DescV2 extends $pb.GeneratedMessage {
         enumValues: DescType.values)
     ..aOS(3, _omitFieldNames ? '' : 'uri')
     ..aInt64(4, _omitFieldNames ? '' : 'rid')
+    ..aOB(5, _omitFieldNames ? '' : 'needHighlight')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -4230,6 +4266,14 @@ class DescV2 extends $pb.GeneratedMessage {
   $core.bool hasRid() => $_has(3);
   @$pb.TagNumber(4)
   void clearRid() => $_clearField(4);
+  @$pb.TagNumber(5)
+  $core.bool get needHighlight => $_getBF(4);
+  @$pb.TagNumber(5)
+  set needHighlight($core.bool value) => $_setBool(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasNeedHighlight() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearNeedHighlight() => $_clearField(5);
 }
 
 class Dimension extends $pb.GeneratedMessage {
@@ -5979,6 +6023,7 @@ class LiveOrder extends $pb.GeneratedMessage {
     $core.bool? isFollow,
     $fixnum.Int64? followCount,
     ReserveCalendarInfo? reserveCalendarInfo,
+    $core.String? business,
   }) {
     final result = LiveOrder._();
     if (sid != null) result.sid = sid;
@@ -5988,6 +6033,7 @@ class LiveOrder extends $pb.GeneratedMessage {
     if (followCount != null) result.followCount = followCount;
     if (reserveCalendarInfo != null)
       result.reserveCalendarInfo = reserveCalendarInfo;
+    if (business != null) result.business = business;
     return result;
   }
 
@@ -6012,6 +6058,7 @@ class LiveOrder extends $pb.GeneratedMessage {
     ..aInt64(5, _omitFieldNames ? '' : 'followCount')
     ..aOM<ReserveCalendarInfo>(6, _omitFieldNames ? '' : 'reserveCalendarInfo',
         subBuilder: ReserveCalendarInfo.$_createMessage)
+    ..aOS(7, _omitFieldNames ? '' : 'business')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -6089,6 +6136,14 @@ class LiveOrder extends $pb.GeneratedMessage {
   void clearReserveCalendarInfo() => $_clearField(6);
   @$pb.TagNumber(6)
   ReserveCalendarInfo ensureReserveCalendarInfo() => $_ensure(5);
+  @$pb.TagNumber(7)
+  $core.String get business => $_getSZ(6);
+  @$pb.TagNumber(7)
+  set business($core.String value) => $_setString(6, value);
+  @$pb.TagNumber(7)
+  $core.bool hasBusiness() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearBusiness() => $_clearField(7);
 }
 
 class Merchandise extends $pb.GeneratedMessage {
@@ -7887,6 +7942,11 @@ class OgvIntroduction extends $pb.GeneratedMessage {
     $core.String? scoreNightColor,
     $core.String? textColor,
     $core.String? textNightColor,
+    $core.String? seasonTypeName,
+    $core.String? areas,
+    $core.String? styles,
+    $core.String? alias,
+    $core.String? overview,
   }) {
     final result = OgvIntroduction._();
     if (followers != null) result.followers = followers;
@@ -7896,6 +7956,11 @@ class OgvIntroduction extends $pb.GeneratedMessage {
     if (scoreNightColor != null) result.scoreNightColor = scoreNightColor;
     if (textColor != null) result.textColor = textColor;
     if (textNightColor != null) result.textNightColor = textNightColor;
+    if (seasonTypeName != null) result.seasonTypeName = seasonTypeName;
+    if (areas != null) result.areas = areas;
+    if (styles != null) result.styles = styles;
+    if (alias != null) result.alias = alias;
+    if (overview != null) result.overview = overview;
     return result;
   }
 
@@ -7921,6 +7986,11 @@ class OgvIntroduction extends $pb.GeneratedMessage {
     ..aOS(5, _omitFieldNames ? '' : 'scoreNightColor')
     ..aOS(6, _omitFieldNames ? '' : 'textColor')
     ..aOS(7, _omitFieldNames ? '' : 'textNightColor')
+    ..aOS(8, _omitFieldNames ? '' : 'seasonTypeName')
+    ..aOS(9, _omitFieldNames ? '' : 'areas')
+    ..aOS(10, _omitFieldNames ? '' : 'styles')
+    ..aOS(11, _omitFieldNames ? '' : 'alias')
+    ..aOS(12, _omitFieldNames ? '' : 'overview')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -8009,6 +8079,46 @@ class OgvIntroduction extends $pb.GeneratedMessage {
   $core.bool hasTextNightColor() => $_has(6);
   @$pb.TagNumber(7)
   void clearTextNightColor() => $_clearField(7);
+  @$pb.TagNumber(8)
+  $core.String get seasonTypeName => $_getSZ(7);
+  @$pb.TagNumber(8)
+  set seasonTypeName($core.String value) => $_setString(7, value);
+  @$pb.TagNumber(8)
+  $core.bool hasSeasonTypeName() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearSeasonTypeName() => $_clearField(8);
+  @$pb.TagNumber(9)
+  $core.String get areas => $_getSZ(8);
+  @$pb.TagNumber(9)
+  set areas($core.String value) => $_setString(8, value);
+  @$pb.TagNumber(9)
+  $core.bool hasAreas() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearAreas() => $_clearField(9);
+  @$pb.TagNumber(10)
+  $core.String get styles => $_getSZ(9);
+  @$pb.TagNumber(10)
+  set styles($core.String value) => $_setString(9, value);
+  @$pb.TagNumber(10)
+  $core.bool hasStyles() => $_has(9);
+  @$pb.TagNumber(10)
+  void clearStyles() => $_clearField(10);
+  @$pb.TagNumber(11)
+  $core.String get alias => $_getSZ(10);
+  @$pb.TagNumber(11)
+  set alias($core.String value) => $_setString(10, value);
+  @$pb.TagNumber(11)
+  $core.bool hasAlias() => $_has(10);
+  @$pb.TagNumber(11)
+  void clearAlias() => $_clearField(11);
+  @$pb.TagNumber(12)
+  $core.String get overview => $_getSZ(11);
+  @$pb.TagNumber(12)
+  set overview($core.String value) => $_setString(11, value);
+  @$pb.TagNumber(12)
+  $core.bool hasOverview() => $_has(11);
+  @$pb.TagNumber(12)
+  void clearOverview() => $_clearField(12);
 }
 
 class OgvLiveReserve extends $pb.GeneratedMessage {
@@ -8655,6 +8765,7 @@ class Owner extends $pb.GeneratedMessage {
     $core.Iterable<$fixnum.Int64>? assists,
     $core.String? seasonCount,
     $2.NameRender? nameRender,
+    $core.String? handle,
   }) {
     final result = Owner._();
     if (avatar != null) result.avatar = avatar;
@@ -8675,6 +8786,7 @@ class Owner extends $pb.GeneratedMessage {
     if (assists != null) result.assists.addAll(assists);
     if (seasonCount != null) result.seasonCount = seasonCount;
     if (nameRender != null) result.nameRender = nameRender;
+    if (handle != null) result.handle = handle;
     return result;
   }
 
@@ -8716,6 +8828,7 @@ class Owner extends $pb.GeneratedMessage {
     ..aOS(17, _omitFieldNames ? '' : 'seasonCount')
     ..aOM<$2.NameRender>(18, _omitFieldNames ? '' : 'nameRender',
         subBuilder: $2.NameRender.$_createMessage)
+    ..aOS(19, _omitFieldNames ? '' : 'handle')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -8903,6 +9016,14 @@ class Owner extends $pb.GeneratedMessage {
   void clearNameRender() => $_clearField(18);
   @$pb.TagNumber(18)
   $2.NameRender ensureNameRender() => $_ensure(17);
+  @$pb.TagNumber(19)
+  $core.String get handle => $_getSZ(18);
+  @$pb.TagNumber(19)
+  set handle($core.String value) => $_setString(18, value);
+  @$pb.TagNumber(19)
+  $core.bool hasHandle() => $_has(18);
+  @$pb.TagNumber(19)
+  void clearHandle() => $_clearField(19);
 }
 
 class Page extends $pb.GeneratedMessage {
@@ -10993,11 +11114,15 @@ class PugvSeasonPrimaryBadge extends $pb.GeneratedMessage {
     $core.String? icon,
     $core.String? link,
     $core.String? nightIcon,
+    $core.int? width,
+    $core.int? height,
   }) {
     final result = PugvSeasonPrimaryBadge._();
     if (icon != null) result.icon = icon;
     if (link != null) result.link = link;
     if (nightIcon != null) result.nightIcon = nightIcon;
+    if (width != null) result.width = width;
+    if (height != null) result.height = height;
     return result;
   }
 
@@ -11018,6 +11143,8 @@ class PugvSeasonPrimaryBadge extends $pb.GeneratedMessage {
     ..aOS(1, _omitFieldNames ? '' : 'icon')
     ..aOS(2, _omitFieldNames ? '' : 'link')
     ..aOS(3, _omitFieldNames ? '' : 'nightIcon')
+    ..aI(5, _omitFieldNames ? '' : 'width')
+    ..aI(6, _omitFieldNames ? '' : 'height')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -11070,6 +11197,22 @@ class PugvSeasonPrimaryBadge extends $pb.GeneratedMessage {
   $core.bool hasNightIcon() => $_has(2);
   @$pb.TagNumber(3)
   void clearNightIcon() => $_clearField(3);
+  @$pb.TagNumber(5)
+  $core.int get width => $_getIZ(3);
+  @$pb.TagNumber(5)
+  set width($core.int value) => $_setSignedInt32(3, value);
+  @$pb.TagNumber(5)
+  $core.bool hasWidth() => $_has(3);
+  @$pb.TagNumber(5)
+  void clearWidth() => $_clearField(5);
+  @$pb.TagNumber(6)
+  $core.int get height => $_getIZ(4);
+  @$pb.TagNumber(6)
+  set height($core.int value) => $_setSignedInt32(4, value);
+  @$pb.TagNumber(6)
+  $core.bool hasHeight() => $_has(4);
+  @$pb.TagNumber(6)
+  void clearHeight() => $_clearField(6);
 }
 
 class PugvSeasonPrimaryCustomInfo extends $pb.GeneratedMessage {
@@ -15921,6 +16064,8 @@ class Rights extends $pb.GeneratedMessage {
     $core.int? allowDm,
     $core.int? allowDemand,
     $core.int? areaLimit,
+    $core.int? cacheAuth,
+    $core.String? cacheAuthReason,
   }) {
     final result = Rights._();
     if (allowDownload != null) result.allowDownload = allowDownload;
@@ -15930,6 +16075,8 @@ class Rights extends $pb.GeneratedMessage {
     if (allowDm != null) result.allowDm = allowDm;
     if (allowDemand != null) result.allowDemand = allowDemand;
     if (areaLimit != null) result.areaLimit = areaLimit;
+    if (cacheAuth != null) result.cacheAuth = cacheAuth;
+    if (cacheAuthReason != null) result.cacheAuthReason = cacheAuthReason;
     return result;
   }
 
@@ -15954,6 +16101,8 @@ class Rights extends $pb.GeneratedMessage {
     ..aI(5, _omitFieldNames ? '' : 'allowDm')
     ..aI(6, _omitFieldNames ? '' : 'allowDemand')
     ..aI(7, _omitFieldNames ? '' : 'areaLimit')
+    ..aI(8, _omitFieldNames ? '' : 'cacheAuth')
+    ..aOS(9, _omitFieldNames ? '' : 'cacheAuthReason')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -16038,6 +16187,22 @@ class Rights extends $pb.GeneratedMessage {
   $core.bool hasAreaLimit() => $_has(6);
   @$pb.TagNumber(7)
   void clearAreaLimit() => $_clearField(7);
+  @$pb.TagNumber(8)
+  $core.int get cacheAuth => $_getIZ(7);
+  @$pb.TagNumber(8)
+  set cacheAuth($core.int value) => $_setSignedInt32(7, value);
+  @$pb.TagNumber(8)
+  $core.bool hasCacheAuth() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearCacheAuth() => $_clearField(8);
+  @$pb.TagNumber(9)
+  $core.String get cacheAuthReason => $_getSZ(8);
+  @$pb.TagNumber(9)
+  set cacheAuthReason($core.String value) => $_setString(8, value);
+  @$pb.TagNumber(9)
+  $core.bool hasCacheAuthReason() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearCacheAuthReason() => $_clearField(9);
 }
 
 class SeasonHead extends $pb.GeneratedMessage {
@@ -20100,6 +20265,7 @@ class ViewEpisode extends $pb.GeneratedMessage {
     $core.Iterable<$core.MapEntry<$core.String, $core.String>>? report,
     $core.int? sectionType,
     $core.String? showTitle,
+    $core.int? bottomRightBadge,
   }) {
     final result = ViewEpisode._();
     if (epId != null) result.epId = epId;
@@ -20146,6 +20312,7 @@ class ViewEpisode extends $pb.GeneratedMessage {
     if (report != null) result.report.addEntries(report);
     if (sectionType != null) result.sectionType = sectionType;
     if (showTitle != null) result.showTitle = showTitle;
+    if (bottomRightBadge != null) result.bottomRightBadge = bottomRightBadge;
     return result;
   }
 
@@ -20219,6 +20386,7 @@ class ViewEpisode extends $pb.GeneratedMessage {
         packageName: const $pb.PackageName('bilibili.app.viewunite.common'))
     ..aI(43, _omitFieldNames ? '' : 'sectionType')
     ..aOS(44, _omitFieldNames ? '' : 'showTitle')
+    ..aI(45, _omitFieldNames ? '' : 'bottomRightBadge')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -20632,6 +20800,14 @@ class ViewEpisode extends $pb.GeneratedMessage {
   $core.bool hasShowTitle() => $_has(43);
   @$pb.TagNumber(44)
   void clearShowTitle() => $_clearField(44);
+  @$pb.TagNumber(45)
+  $core.int get bottomRightBadge => $_getIZ(44);
+  @$pb.TagNumber(45)
+  set bottomRightBadge($core.int value) => $_setSignedInt32(44, value);
+  @$pb.TagNumber(45)
+  $core.bool hasBottomRightBadge() => $_has(44);
+  @$pb.TagNumber(45)
+  void clearBottomRightBadge() => $_clearField(45);
 }
 
 class ViewMaterial extends $pb.GeneratedMessage {

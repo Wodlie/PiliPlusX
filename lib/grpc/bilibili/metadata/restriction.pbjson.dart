@@ -49,6 +49,13 @@ const Restriction$json = {
     {'1': 'disable_rcmd', '3': 5, '4': 1, '5': 8, '10': 'disableRcmd'},
     {'1': 'basic_mode', '3': 6, '4': 1, '5': 8, '10': 'basicMode'},
     {'1': 'teenagers_age', '3': 7, '4': 1, '5': 5, '10': 'teenagersAge'},
+    {
+      '1': 'overseas_teenagers_mode',
+      '3': 8,
+      '4': 1,
+      '5': 8,
+      '10': 'overseasTeenagersMode'
+    },
   ],
 };
 

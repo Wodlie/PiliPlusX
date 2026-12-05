@@ -2020,6 +2020,7 @@ const StreamInfo$json = {
     },
     {'1': 'support_drm', '3': 17, '4': 1, '5': 8, '10': 'supportDrm'},
     {'1': 'has_preview', '3': 18, '4': 1, '5': 8, '10': 'hasPreview'},
+    {'1': 'extend_attribute', '3': 19, '4': 1, '5': 3, '10': 'extendAttribute'},
   ],
 };
 
