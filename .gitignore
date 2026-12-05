@@ -152,6 +152,10 @@ pili_release.json
 
 dist
 
+# Local-only, never commit: Bili login cookies (SESSDATA/bili_jct/access_token), scratch output
+cookie.txt
+.tmp/
+
 test*
 !test/
 !test/**

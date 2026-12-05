@@ -2,6 +2,24 @@ param(
     [string]$platform = ""
 )
 
+# Both variables are supplied by CI (flutter-action exports FLUTTER_ROOT, GitHub
+# Actions exports GITHUB_WORKSPACE). Assert them before the first Set-Location:
+# with an empty variable Set-Location fails non-terminating and the
+# `git reset --hard` / `git clean -fd` further down would then run in the
+# caller's current directory, i.e. the user's repo.
+function Assert-RequiredDirectory([string]$Name, [string]$Hint) {
+    $value = [Environment]::GetEnvironmentVariable($Name)
+    if ([string]::IsNullOrWhiteSpace($value)) {
+        throw ("{0} is not set; {1}" -f $Name, $Hint)
+    }
+    if (-not (Test-Path -LiteralPath $value -PathType Container)) {
+        throw ("{0}='{1}' is not an existing directory; {2}" -f $Name, $value, $Hint)
+    }
+}
+
+Assert-RequiredDirectory "FLUTTER_ROOT" "set it to the Flutter SDK root (the directory containing bin/flutter)"
+Assert-RequiredDirectory "GITHUB_WORKSPACE" "set it to this repository's root (CI provides the checkout path)"
+
 $env:GIT_AUTHOR_NAME = "ci"
 $env:GIT_AUTHOR_EMAIL = "example@example.com"
 $env:GIT_COMMITTER_NAME = "ci"
