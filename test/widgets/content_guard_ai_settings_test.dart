@@ -28,6 +28,7 @@ const Key _modelField = Key('contentGuardAiModelField');
 const Key _keyField = Key('contentGuardAiKeyField');
 const Key _clearKeyButton = Key('contentGuardAiClearKeyButton');
 const Key _saveButton = Key('contentGuardAiSaveButton');
+const Key _allowNoKeySwitch = Key('contentGuardAiAllowNoKey');
 
 NormalModel _normalModelByTitle(String title) => blockFilterSettings
     .whereType<NormalModel>()
@@ -62,6 +63,7 @@ Future<void> _resetState(WidgetTester tester) => _real(tester, () async {
   await GStorage.setting.delete(SettingBoxKey.contentGuardAiEnabled);
   await GStorage.setting.delete(SettingBoxKey.contentGuardAiEndpoint);
   await GStorage.setting.delete(SettingBoxKey.contentGuardAiModel);
+  await GStorage.setting.delete(SettingBoxKey.contentGuardAiAllowNoKey);
   final box = GStorage.contentGuard;
   if (box != null) {
     await AiCredentials.clear(HiveKeyValueStore(box));
@@ -254,6 +256,88 @@ void main() {
     );
     expect(find.byKey(_clearKeyButton), findsNothing);
     expect(find.text('当前未保存密钥'), findsOneWidget);
+
+    await _settleTimers(tester);
+  });
+
+  testWidgets('allow_no_key_switch_is_off_by_default_and_persists', (
+    tester,
+  ) async {
+    _useTallSurface(tester);
+    await _resetState(tester);
+
+    // 缺键等同于 false：旧备份里没有这个键，恢复后必须仍然是「要密钥」。
+    expect(
+      GStorage.setting.get(SettingBoxKey.contentGuardAiAllowNoKey),
+      isNull,
+    );
+    expect(Pref.contentGuardAiAllowNoKey, isFalse);
+
+    await tester.pumpWidget(
+      _host(_normalModelByTitle(_credentialTitle).widget),
+    );
+    await tester.pump();
+    await _openCredentialDialog(tester);
+
+    // 默认不勾选，也不在打开时就把设置写脏。
+    final tile = tester.widget<SwitchListTile>(find.byKey(_allowNoKeySwitch));
+    expect(tile.value, isFalse);
+    expect(find.text('端点无需鉴权（Ollama / vLLM 等）'), findsOneWidget);
+    expect(
+      GStorage.setting.get(SettingBoxKey.contentGuardAiAllowNoKey),
+      isNull,
+    );
+
+    // 勾选只在对话框本地翻转，保存才落库。
+    await tester.tap(find.byKey(_allowNoKeySwitch));
+    await tester.pump();
+    expect(
+      tester.widget<SwitchListTile>(find.byKey(_allowNoKeySwitch)).value,
+      isTrue,
+    );
+    expect(
+      GStorage.setting.get(SettingBoxKey.contentGuardAiAllowNoKey),
+      isNull,
+    );
+
+    await tester.tap(find.byKey(_saveButton));
+    await _flushRealAsync(tester);
+
+    expect(
+      GStorage.setting.get(SettingBoxKey.contentGuardAiAllowNoKey),
+      isTrue,
+    );
+    expect(Pref.contentGuardAiAllowNoKey, isTrue);
+
+    await _settleTimers(tester);
+  });
+
+  testWidgets('blank_key_with_the_switch_on_keeps_the_stored_key', (
+    tester,
+  ) async {
+    _useTallSurface(tester);
+    await _resetState(tester);
+
+    final store = HiveKeyValueStore(GStorage.contentGuard!);
+    await _real(tester, () => AiCredentials.write(store, _secretKey));
+    expect(AiCredentials.read(store), _secretKey);
+
+    await tester.pumpWidget(
+      _host(_normalModelByTitle(_credentialTitle).widget),
+    );
+    await tester.pump();
+    await _openCredentialDialog(tester);
+
+    // 密钥输入框留空 + 开关打开 + 保存：留空仍是「不修改」，而开关照写。
+    // 这两件事必须同时成立 —— 把它们接到同一个分支上是最容易写坏的地方。
+    await tester.enterText(find.byKey(_keyField), '   ');
+    await tester.tap(find.byKey(_allowNoKeySwitch));
+    await tester.pump();
+    await tester.tap(find.byKey(_saveButton));
+    await _flushRealAsync(tester);
+
+    expect(AiCredentials.read(store), _secretKey, reason: '留空不覆盖已存密钥');
+    expect(Pref.contentGuardAiAllowNoKey, isTrue);
 
     await _settleTimers(tester);
   });

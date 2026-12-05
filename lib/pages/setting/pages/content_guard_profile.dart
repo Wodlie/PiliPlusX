@@ -70,7 +70,7 @@ String _draftErrorText(RuleDraftException error) {
     return '服务返回 ${code.substring(_httpCodePrefix.length)}';
   }
   return switch (code) {
-    RuleDraftException.missingApiKey => '未配置 API Key',
+    RuleDraftException.missingApiKey => '未配置 API Key（若端点无需鉴权，请在服务配置里打开无鉴权开关）',
     RuleDraftException.timeout => '请求超时',
     RuleDraftException.network => '网络错误',
     RuleDraftException.empty => '服务返回了空内容',
