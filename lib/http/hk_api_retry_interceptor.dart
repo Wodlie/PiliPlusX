@@ -1,5 +1,6 @@
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/init.dart';
+import 'package:PiliPlus/http/sensitive_log.dart';
 import 'package:PiliPlus/utils/accounts/account_manager/account_mgr.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:dio/dio.dart';
@@ -34,14 +35,16 @@ class HkApiRetryInterceptor extends Interceptor {
 
   /// 港澳台重试失败的提示文案。
   ///
-  /// 普通请求保持原样（便于诊断）。账号校验请求可能带 `access_key`，因此只给
-  /// 中性提示、不回显 URL 与响应体 —— 港澳台重试本身照常执行，只是失败提示
-  /// 不再携带凭证。
+  /// 普通请求保留 URL 与响应体便于诊断，只把凭证字段经 [SensitiveLog.maskLine]
+  /// 擦成 `***`。账号校验请求可能带 `access_key`，因此只给中性提示、不回显
+  /// URL 与响应体 —— 港澳台重试本身照常执行，只是失败提示不再携带凭证。
   static String hkFailureToast(RequestOptions options, Object? body) {
     if (AccountManager.isAuthProbe(options)) {
       return '港澳台解析失败（账号校验请求，已省略详情）';
     }
-    return '港澳台解析失败 url:${options.uri} body: $body';
+    final url = SensitiveLog.maskLine(options.uri.toString());
+    final detail = SensitiveLog.maskLine('$body');
+    return '港澳台解析失败 url:$url body: $detail';
   }
 
   @override
