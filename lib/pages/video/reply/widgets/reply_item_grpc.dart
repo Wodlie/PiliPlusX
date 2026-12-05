@@ -144,21 +144,48 @@ class _GuardNoticeRow extends StatelessWidget {
   }
 }
 
+/// Machine code the AI verdict reports for a blocked reply
+/// (`AiVerdictSource.collapseReasonCode`, `source/ai_verdict_source.dart`).
+const String _aiVerdictReasonCode = 'ai_reply.block';
+const String _aiVerdictReasonLabel = 'AI 判定';
+
+/// Machine code a user-authored rule card reports (`RuleCard.reasonCode`,
+/// `rules/rule_card.dart`).
+const String _userRuleReasonCode = 'user_rule';
+const String _userRuleReasonLabel = '命中自定义规则';
+
+/// The label of the first [StaticReplyReason] present in [codes], or null.
+///
+/// Walks the enum rather than the set, so the answer cannot depend on set
+/// iteration order. Only an exact `static_reply.<code>` value is accepted — a
+/// code that merely shares the prefix is not translated.
+String? _staticReasonLabel(Set<String> codes) {
+  for (final reason in StaticReplyReason.values) {
+    if (codes.contains(reason.reasonCode)) return reason.safeLabel;
+  }
+  return null;
+}
+
 /// A one-line human reason for [presentation], or null when there is none.
 ///
-/// Only the first `static_reply.<code>` entry is translated, through
-/// [StaticReplyReason.safeLabel] — the label stays with the code that produces
-/// it and is never duplicated here. 没有可翻译的固定类别时不显示原因。
+/// [ReplyPresentation.reasonCodes] is a set, so iteration order is not stable;
+/// every lookup below is an exact membership test in a fixed order instead of a
+/// scan returning on the first hit. The order is static filter → user rule → AI
+/// verdict: the static filter is the user's oldest settled rule, a hand-written
+/// card is next, and a model verdict is the least certain layer. A user rule
+/// hides the AI label even when both are present, because the rule the user
+/// wrote is the more specific and more explicable cause.
+///
+/// Static labels keep coming from [StaticReplyReason.safeLabel] — the label
+/// stays with the code that produces it and is never duplicated here. Unknown
+/// codes and an empty set yield null, so the banner falls back to its generic
+/// wording; nothing outside `reasonCodes` is ever shown. 没有可翻译的类别时不显示原因。
 String? _guardReasonText(ReplyPresentation presentation) {
-  for (final code in presentation.reasonCodes) {
-    final separator = code.indexOf('.');
-    if (separator <= 0) continue;
-    if (code.substring(0, separator) != 'static_reply') continue;
-    final value = code.substring(separator + 1);
-    for (final reason in StaticReplyReason.values) {
-      if (reason.code == value) return reason.safeLabel;
-    }
-  }
+  final codes = presentation.reasonCodes;
+  final staticLabel = _staticReasonLabel(codes);
+  if (staticLabel != null) return staticLabel;
+  if (codes.contains(_userRuleReasonCode)) return _userRuleReasonLabel;
+  if (codes.contains(_aiVerdictReasonCode)) return _aiVerdictReasonLabel;
   return null;
 }
 

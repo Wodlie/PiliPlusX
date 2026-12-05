@@ -291,6 +291,155 @@ void main() {
     });
   });
 
+  group('ContentGuardReplyBanner – reason labels for every coded cause', () {
+    /// The one message line the banner draws for [reasonCodes], read off the
+    /// rendered [Text] rather than a finder so a wrong label cannot pass by
+    /// sharing a prefix with the expected one.
+    Future<String> bannerText(
+      WidgetTester tester,
+      Set<String> reasonCodes, {
+      PresenterState state = PresenterState.collapsed,
+      String? explanation,
+    }) async {
+      await tester.pumpWidget(
+        _wrap(
+          ContentGuardReplyBanner(
+            presentation: _presentation(
+              state: state,
+              reasonCodes: reasonCodes,
+              explanation: explanation,
+            ),
+            onReveal: () {},
+          ),
+        ),
+      );
+      final Text message = tester.widget<Text>(
+        find
+            .descendant(
+              of: find.byType(ContentGuardReplyBanner),
+              matching: find.byType(Text),
+            )
+            .first,
+      );
+      return message.data ?? '';
+    }
+
+    testWidgets('static_category_keeps_its_own_label', (tester) async {
+      expect(
+        await bannerText(tester, const <String>{'static_reply.goods'}),
+        '此评论已被折叠（带货评论）',
+      );
+    });
+
+    testWidgets('ai_verdict_and_user_rule_each_get_their_own_label', (
+      tester,
+    ) async {
+      expect(
+        await bannerText(tester, const <String>{'ai_reply.block'}),
+        '此评论已被折叠（AI 判定）',
+      );
+      expect(
+        await bannerText(tester, const <String>{'user_rule'}),
+        '此评论已被折叠（命中自定义规则）',
+      );
+    });
+
+    testWidgets('user_rule_outranks_the_ai_verdict_whatever_the_order', (
+      tester,
+    ) async {
+      // The same facts written in both insertion orders: a set is not ordered,
+      // so the answer must not depend on which entry happened to come first.
+      expect(
+        await bannerText(tester, const <String>{'ai_reply.block', 'user_rule'}),
+        '此评论已被折叠（命中自定义规则）',
+      );
+      expect(
+        await bannerText(tester, const <String>{'user_rule', 'ai_reply.block'}),
+        '此评论已被折叠（命中自定义规则）',
+      );
+    });
+
+    testWidgets('static_filter_outranks_user_rule_and_ai_verdict', (
+      tester,
+    ) async {
+      expect(
+        await bannerText(tester, const <String>{
+          'ai_reply.block',
+          'static_reply.keyword',
+        }),
+        '此评论已被折叠（关键词过滤）',
+      );
+      expect(
+        await bannerText(tester, const <String>{
+          'ai_reply.block',
+          'static_reply.keyword',
+          'user_rule',
+        }),
+        '此评论已被折叠（关键词过滤）',
+      );
+      // One layer down: with no static cause the user rule is the reason.
+      expect(
+        await bannerText(tester, const <String>{'rule.hide:x', 'user_rule'}),
+        '此评论已被折叠（命中自定义规则）',
+      );
+    });
+
+    testWidgets('unknown_code_falls_back_to_the_generic_word', (tester) async {
+      // A decision code is a machine code, not a reason for this banner.
+      expect(
+        await bannerText(tester, const <String>{'decision.allowed'}),
+        '此评论已被折叠',
+      );
+      expect(
+        await bannerText(
+          tester,
+          const <String>{'decision.allowed', 'ai_reply.blocked'},
+          state: PresenterState.hidden,
+        ),
+        '此评论已被屏蔽',
+      );
+    });
+
+    testWidgets('empty_reason_set_falls_back_to_the_generic_word', (
+      tester,
+    ) async {
+      expect(await bannerText(tester, const <String>{}), '此评论已被折叠');
+      expect(
+        await bannerText(
+          tester,
+          const <String>{},
+          state: PresenterState.hidden,
+        ),
+        '此评论已被屏蔽',
+      );
+    });
+
+    testWidgets('banner_never_draws_the_explanation_or_the_comment_text', (
+      tester,
+    ) async {
+      // The explanation field is where a rule's pattern or a model's wording
+      // could leak from; every label is a constant, so none of it is drawn.
+      const String explanation = '命中规则「转发抽奖」 / 评测原文：这个博主又在恰饭';
+      final String withRule = await bannerText(
+        tester,
+        const <String>{'user_rule'},
+        explanation: explanation,
+      );
+      expect(withRule, '此评论已被折叠（命中自定义规则）');
+      expect(withRule, isNot(contains('转发抽奖')));
+      expect(withRule, isNot(contains('恰饭')));
+
+      final String withAi = await bannerText(
+        tester,
+        const <String>{'ai_reply.block'},
+        explanation: explanation,
+      );
+      expect(withAi, '此评论已被折叠（AI 判定）');
+      expect(withAi, isNot(contains('转发抽奖')));
+      expect(withAi, isNot(contains('恰饭')));
+    });
+  });
+
   group('BlockedReplyBanner', () {
     testWidgets('legacy_blocked_banner_still_works', (tester) async {
       int reveals = 0;
