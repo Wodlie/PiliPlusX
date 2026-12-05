@@ -56,10 +56,15 @@ Future<void> _setAiSettings({
   bool enabled = true,
   String endpoint = _endpoint,
   String model = _model,
+  bool allowNoKey = false,
 }) async {
   await GStorage.setting.put(SettingBoxKey.contentGuardAiEnabled, enabled);
   await GStorage.setting.put(SettingBoxKey.contentGuardAiEndpoint, endpoint);
   await GStorage.setting.put(SettingBoxKey.contentGuardAiModel, model);
+  await GStorage.setting.put(
+    SettingBoxKey.contentGuardAiAllowNoKey,
+    allowNoKey,
+  );
 }
 
 Future<void> _writeKey(String key) =>
@@ -121,7 +126,8 @@ void main() {
     expectClosed(noModel, 'no model id, nothing to judge with');
     expect(noModel.aiModelId, isEmpty);
 
-    // 4. The key. Configured target, nothing to authenticate with.
+    // 4. The key. Configured target, nothing to authenticate with, and no
+    // declaration that the endpoint needs none: the pre-P1-4 answer stands.
     await _setAiSettings();
     await _writeKey('');
     expectClosed(_bind('gate-key'), 'a keyless provider must not be built');
@@ -141,6 +147,25 @@ void main() {
     }
   });
 
+  test('a_backup_without_the_declaration_key_stays_closed', () async {
+    // Acceptance 7, the reason the flag exists at all: `exportAllSettings`
+    // carries the endpoint and the opt-in but never the key, so a backup
+    // restored onto a new device can produce "enabled, endpoint set, no key".
+    // That state was asleep before P1-4; it must still be asleep, which means
+    // the absent key has to read as false rather than as "no auth needed".
+    await GStorage.setting.delete(SettingBoxKey.contentGuardAiAllowNoKey);
+    expect(Pref.contentGuardAiAllowNoKey, isFalse);
+
+    await _writeKey('');
+    final controller = _bind('old-backup');
+    expect(
+      controller.aiVerdictTransport,
+      isNull,
+      reason: 'old backup is inert',
+    );
+    expect(controller.aiGuardEnabled, isFalse);
+  });
+
   test('blank_settings_are_treated_as_unconfigured', () async {
     // Someone who typed a space into the endpoint field has not configured an
     // endpoint. The gate reads `isNotEmpty`, so the decision belongs to the
@@ -155,6 +180,112 @@ void main() {
     final controller = _bind('blank');
     expect(controller.aiVerdictTransport, isNull);
     expect(controller.aiGuardEnabled, isFalse);
+  });
+
+  test('keyless_endpoint_needs_an_explicit_no_auth_declaration', () async {
+    // The two answers of P1-4 at the factory: the declaration is the whole
+    // difference between "unconfigured" and "usable without a credential".
+    await _writeKey('');
+
+    await _setAiSettings(allowNoKey: true);
+    final declared = _bind('allow-no-key-on');
+    final transport = declared.aiVerdictTransport;
+    expect(transport, isNotNull, reason: 'declared keyless endpoint');
+    expect(declared.aiGuardEnabled, isTrue);
+    expect(
+      (transport! as ContentGuardAiProvider).allowNoKey,
+      isTrue,
+      reason: 'the provider must carry the declaration it was built under',
+    );
+
+    // Flipping the declaration back off re-closes the gate on the same
+    // controller: no stale keyless provider may survive the switch.
+    await _setAiSettings(allowNoKey: false);
+    final closed = _bind('allow-no-key-off');
+    expect(closed.aiVerdictTransport, isNull);
+    expect(closed.aiGuardEnabled, isFalse);
+  });
+
+  test('the_declaration_is_part_of_the_transport_cache_key', () async {
+    // Same endpoint, same model, same (absent) key: only the declaration
+    // differs, so an instance reused across the switch would be one built for
+    // the other credential strategy.
+    await _writeKey('');
+    final controller = _bind('cache-key');
+
+    await _setAiSettings(allowNoKey: true);
+    final first = controller.aiVerdictTransport;
+    expect(first, isNotNull);
+    expect(identical(controller.aiVerdictTransport, first), isTrue);
+
+    await _setAiSettings(allowNoKey: false);
+    expect(controller.aiVerdictTransport, isNull);
+
+    await _setAiSettings(allowNoKey: true);
+    final second = controller.aiVerdictTransport;
+    expect(second, isNotNull);
+    expect(
+      identical(second, first),
+      isFalse,
+      reason: 'a rebuilt declaration must not hand back the old instance',
+    );
+  });
+
+  group('credential gate and Authorization header', () {
+    test('no_key_without_the_declaration_is_not_ready', () {
+      // Acceptance 1, pinned as the default: keyless alone is not a strategy.
+      expect(contentGuardAiCredentialReady(null), isFalse);
+      expect(contentGuardAiCredentialReady(''), isFalse);
+    });
+
+    test('no_key_with_the_declaration_is_ready', () {
+      // Acceptance 2.
+      expect(contentGuardAiCredentialReady(null, allowNoKey: true), isTrue);
+      expect(contentGuardAiCredentialReady('', allowNoKey: true), isTrue);
+    });
+
+    test('blank_is_not_a_key', () {
+      // Acceptance 5: whitespace is the same answer as empty.
+      expect(contentGuardAiCredentialReady('   '), isFalse);
+      expect(contentGuardAiCredentialReady('\t\n'), isFalse);
+      expect(contentGuardAiCredentialReady('   ', allowNoKey: true), isTrue);
+    });
+
+    test('a_key_is_ready_either_way', () {
+      // Acceptance 3 and 4.
+      expect(contentGuardAiCredentialReady(_apiKey), isTrue);
+      expect(contentGuardAiCredentialReady(_apiKey, allowNoKey: true), isTrue);
+    });
+
+    test('a_key_is_sent_as_a_bearer_token', () {
+      // Acceptance 3: unchanged.
+      final headers = contentGuardAiHeaders(apiKey: _apiKey);
+      expect(headers['authorization'], 'Bearer $_apiKey');
+      expect(headers['accept'], 'text/event-stream');
+      expect(headers['content-type'], 'application/json');
+    });
+
+    test('a_key_is_still_sent_when_the_declaration_is_on', () {
+      // Acceptance 4 in its strongest form: the builder takes no allowNoKey
+      // argument, so there is no code path that could suppress a real key.
+      final headers = contentGuardAiHeaders(apiKey: _apiKey);
+      expect(headers['authorization'], 'Bearer $_apiKey');
+    });
+
+    test('no_key_means_no_header_at_all', () {
+      // Acceptance 2, the load-bearing half: not `Bearer ` with an empty
+      // token, but no authorization key in the map.
+      for (final key in <String?>[null, '', '   ', '\t\n']) {
+        final headers = contentGuardAiHeaders(apiKey: key);
+        expect(headers.containsKey('authorization'), isFalse, reason: '$key');
+        expect(headers.length, 2, reason: 'only content-type and accept');
+      }
+    });
+
+    test('whitespace_around_a_key_is_trimmed_out', () {
+      final headers = contentGuardAiHeaders(apiKey: '  $_apiKey  ');
+      expect(headers['authorization'], 'Bearer $_apiKey');
+    });
   });
 
   test('configured_settings_produce_a_provider', () {

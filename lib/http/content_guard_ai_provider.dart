@@ -43,6 +43,48 @@ import 'package:PiliPlus/services/content_guard/operator/ai/ai_verdict.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_draft_transport.dart';
 import 'package:dio/dio.dart';
 
+/// Whether a credential strategy exists: a key, or the user's explicit
+/// "this endpoint needs no auth" declaration.
+///
+/// The single judgment behind all three gates — [ContentGuardAiProvider.streamBatch],
+/// [ContentGuardAiProvider.draftRules], and the two factories that decide whether
+/// to build a provider at all — so "key empty" cannot mean "refuse" in one place
+/// and "send anonymously" in another. It takes the trimmed key and the flag
+/// instead of reading either: the credential lives in a box this file may not
+/// touch, and the caller already owns the read.
+///
+/// `allowNoKey` defaults to false, which is also what a settings backup without
+/// that key yields. A restored backup of "endpoint filled, no key" therefore
+/// stays stuck at [missing_api_key] instead of beginning to emit comment bodies.
+bool contentGuardAiCredentialReady(
+  String? apiKey, {
+  bool allowNoKey = false,
+}) {
+  // Whitespace is not a key. `AiCredentials.read` already normalises blank to
+  // null, and this trim covers the other callers (and a raw string passed in
+  // directly) without making the trim the sole defense.
+  if (apiKey != null && apiKey.trim().isNotEmpty) return true;
+  return allowNoKey;
+}
+
+/// The request headers this provider sends: `Bearer <key>` when a key was
+/// configured and **nothing** when it was not.
+///
+/// Separate from [_dio] so the header decision is executable without a socket:
+/// an empty `Bearer ` is a malformed credential rather than the absence of one,
+/// and "the header is missing" is the whole point of the no-auth mode.
+Map<String, String> contentGuardAiHeaders({
+  String? apiKey,
+  String accept = 'text/event-stream',
+}) {
+  final String key = apiKey?.trim() ?? '';
+  return <String, String>{
+    'content-type': Headers.jsonContentType,
+    'accept': accept,
+    if (key.isNotEmpty) 'authorization': 'Bearer $key',
+  };
+}
+
 /// Streams verdict text from an OpenAI-compatible `/chat/completions` endpoint.
 final class ContentGuardAiProvider
     implements AiVerdictTransport, RuleDraftTransport {
@@ -50,6 +92,7 @@ final class ContentGuardAiProvider
     required this.endpoint,
     required String apiKey,
     required this.model,
+    this.allowNoKey = false,
     this.timeout = const Duration(seconds: 30),
   }) : _apiKey = apiKey.trim();
 
@@ -60,10 +103,26 @@ final class ContentGuardAiProvider
   /// Model name sent in the payload.
   final String model;
 
+  /// Whether the user declared this endpoint as needing no credential.
+  ///
+  /// An opt-in, not a fallback: without it a keyless provider still refuses to
+  /// send (see [contentGuardAiCredentialReady]), so an upgraded install cannot
+  /// start emitting comment bodies merely because the key field is empty.
+  final bool allowNoKey;
+
   /// Connect/send/receive timeout applied to every request.
   final Duration timeout;
 
   final String _apiKey;
+
+  /// Whether this provider has a credential strategy at all: a key, or an
+  /// explicit no-auth declaration from the user.
+  ///
+  /// Keyless without the declaration reads as "unconfigured", never as "send
+  /// anonymously": a silent unauthenticated request to a third party is the one
+  /// outcome this file exists to make impossible.
+  bool get _canSend =>
+      contentGuardAiCredentialReady(_apiKey, allowNoKey: allowNoKey);
 
   static const String _doneSentinel = '[DONE]';
   static const String _dataPrefix = 'data:';
@@ -72,9 +131,11 @@ final class ContentGuardAiProvider
 
   @override
   Stream<String> streamBatch(AiBatchRequest request) {
-    // No key means no request: reporting a stable failure beats sending an
-    // unauthenticated call whose 401 body would then be parsed as a stream.
-    if (_apiKey.isEmpty) {
+    // No credential strategy means no request: reporting a stable failure beats
+    // sending an unauthenticated call whose 401 body would then be parsed as a
+    // stream. An endpoint that really needs nothing is declared by the user
+    // through [allowNoKey], so this stays a hard stop by default.
+    if (!_canSend) {
       return Stream<String>.error(
         const AiTransportException('missing_api_key', retryable: false),
       );
@@ -217,7 +278,7 @@ final class ContentGuardAiProvider
   Future<String> draftRules(String prompt) async {
     // Same reason as [streamBatch]: an unauthenticated request would only
     // collect a 401 body, so report the real cause without opening a socket.
-    if (_apiKey.isEmpty) {
+    if (!_canSend) {
       throw const RuleDraftException(
         RuleDraftException.missingApiKey,
         retryable: false,
@@ -286,11 +347,11 @@ final class ContentGuardAiProvider
       // and must not become a thrown request error, and the draft call needs
       // the real status to build its `http_<status>` code.
       validateStatus: (_) => true,
-      headers: <String, String>{
-        'authorization': 'Bearer $_apiKey',
-        'content-type': Headers.jsonContentType,
-        'accept': accept,
-      },
+      // One source of truth for the credential header: [contentGuardAiHeaders]
+      // sends `Bearer <key>` only when a key exists and omits the header
+      // entirely otherwise. Its decision is what the offline header check
+      // exercises, so this client cannot drift from the verified one.
+      headers: contentGuardAiHeaders(apiKey: _apiKey, accept: accept),
     ),
   );
 

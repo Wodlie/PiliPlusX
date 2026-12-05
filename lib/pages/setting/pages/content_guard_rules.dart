@@ -103,7 +103,7 @@ String _draftErrorText(RuleDraftException error) {
     return '服务返回 ${code.substring(_httpCodePrefix.length)}';
   }
   return switch (code) {
-    RuleDraftException.missingApiKey => '未配置 API Key',
+    RuleDraftException.missingApiKey => '未配置 API Key（若端点无需鉴权，请在服务配置里打开无鉴权开关）',
     RuleDraftException.timeout => '请求超时',
     RuleDraftException.network => '网络错误',
     RuleDraftException.empty => '服务返回了空内容',
@@ -253,7 +253,7 @@ class _ContentGuardRulesPageState extends State<ContentGuardRulesPage> {
     }
     final transport = widget.draftTransport ?? contentGuardRuleDraftTransport();
     if (transport == null) {
-      // 没有端点/模型/密钥就没有可以发出去的东西：直接说清楚该去哪儿填，
+      // 没有端点/模型/凭据就没有可以发出去的东西：直接说清楚该去哪儿填，
       // 而不是先摆一个输入框，再让用户敲完才在提交时撞上 missing_api_key。
       SmartDialog.showToast('请先在「AI 判定服务配置」里填写端点、模型与 Key');
       return;

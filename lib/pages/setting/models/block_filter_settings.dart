@@ -82,6 +82,7 @@ Future<void> _showContentGuardAiCredentialsDialog(
   String model = Pref.contentGuardAiModel;
   String apiKey = '';
   bool hasKey = AiCredentials.isConfigured(store);
+  bool allowNoKey = Pref.contentGuardAiAllowNoKey;
 
   final saved = await showDialog<bool>(
     context: context,
@@ -143,6 +144,18 @@ Future<void> _showContentGuardAiCredentialsDialog(
                     border: const OutlineInputBorder(),
                   ),
                 ),
+                // 这条 hint 只有在下面那把开关打开时才是真的：空密钥 + 未声明
+                // 无需鉴权仍会被拦。开关本身就是「凭什么可以不填密钥」的答案，
+                // 所以它必须紧挨着输入框，而不是藏在别处。
+                SwitchListTile(
+                  key: const Key('contentGuardAiAllowNoKey'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('端点无需鉴权（Ollama / vLLM 等）'),
+                  subtitle: const Text('开启后不发送 Authorization 头；仅对你自己控制的端点使用'),
+                  value: allowNoKey,
+                  onChanged: (value) =>
+                      setDialogState(() => allowNoKey = value),
+                ),
                 if (hasKey)
                   Align(
                     alignment: Alignment.centerRight,
@@ -193,6 +206,13 @@ Future<void> _showContentGuardAiCredentialsDialog(
                 if (typedKey.isNotEmpty) {
                   await AiCredentials.write(store, typedKey);
                 }
+                // 开关是独立布尔，每次保存都写：它描述的是「这个端点要不要
+                // 鉴权」，与「这次有没有敲密钥」无关，所以不能跟着上面那个
+                // 「留空即不修改」一起被跳过。
+                await GStorage.setting.put(
+                  SettingBoxKey.contentGuardAiAllowNoKey,
+                  allowNoKey,
+                );
                 if (ctx.mounted) Navigator.pop(ctx, true);
               },
               child: const Text('保存'),
@@ -274,7 +294,12 @@ List<SettingsModel> get blockFilterSettings => [
       if (endpoint.isEmpty || model.isEmpty) {
         return '未填写端点或模型，AI 判定不会启用；点击填写';
       }
-      return '端点与模型已填写，密钥${hasKey ? '已配置' : '未配置'}；点击修改';
+      final credential = hasKey
+          ? '密钥已配置'
+          : Pref.contentGuardAiAllowNoKey
+          ? '密钥未配置，但已声明端点无需鉴权'
+          : '密钥未配置（AI 判定不会发起请求）';
+      return '端点与模型已填写，$credential；点击修改';
     },
     // 专用 box 打不开就没有可写密钥的存储，入口直接不可点：这不是提示，
     // 是不提供任何回退写入路径。

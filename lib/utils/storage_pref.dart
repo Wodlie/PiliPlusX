@@ -666,6 +666,18 @@ abstract final class Pref {
           .get(SettingBoxKey.contentGuardAiModel, defaultValue: '')
           .trim();
 
+  /// 用户是否显式声明「此端点不需要鉴权」（局域网 Ollama / vLLM）。
+  ///
+  /// 默认 false，缺键也读成 false：`exportAllSettings` 导出的是一整份 `setting`
+  /// box，而密钥从来不在导出范围里 —— 若这里缺键时读成 true，把一份旧备份恢复
+  /// 到新设备上就会得到一个「有端点、无密钥」的配置，它从「被拦住」直接变成
+  /// 「立刻外发」。
+  ///
+  /// 它只回答「能不能不发 Authorization」，不单独放行请求：密钥为空 **且** 它
+  /// 为 true 才是可用配置（见 `contentGuardAiCredentialReady`）。
+  static bool get contentGuardAiAllowNoKey =>
+      _setting.get(SettingBoxKey.contentGuardAiAllowNoKey) == true;
+
   static int _contentGuardInt(
     Object? value, {
     required int defaultValue,

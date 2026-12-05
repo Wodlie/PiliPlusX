@@ -76,7 +76,8 @@ RuleCardRepository? contentGuardRuleCardRepository(Account account) {
 ///
 /// The five gates are the same ones `_buildAiTransport()` in
 /// `pages/video/reply/controller.dart` applies: the feature switch, a non-empty
-/// endpoint, a non-empty model, an open guard box, and a non-empty key. They are
+/// endpoint, a non-empty model, an open guard box, and a credential — a key, or
+/// an endpoint the user declared as needing none. They are
 /// duplicated rather than shared on purpose — the reply controller answers a
 /// question about a comment list, this one about a one-shot settings action, and
 /// a single getter serving both would have to be cached for one caller and not
@@ -98,8 +99,17 @@ RuleDraftTransport? contentGuardRuleDraftTransport() {
   // The key lives in the dedicated ContentGuard box, not in `Pref`: that box is
   // outside `exportAllSettings`, so a WebDAV backup cannot carry it off the device.
   final key = AiCredentials.read(store);
-  if (key == null || key.isEmpty) return null;
-  return ContentGuardAiProvider(endpoint: endpoint, apiKey: key, model: model);
+  // Same judgment as `_buildAiTransport`: a key, or an endpoint the user
+  // declared as needing none. A keyless endpoint without that declaration
+  // still has nothing to send with.
+  final allowNoKey = Pref.contentGuardAiAllowNoKey;
+  if (!contentGuardAiCredentialReady(key, allowNoKey: allowNoKey)) return null;
+  return ContentGuardAiProvider(
+    endpoint: endpoint,
+    apiKey: key ?? '',
+    model: model,
+    allowNoKey: allowNoKey,
+  );
 }
 
 /// Tap-driven writer that records a like or a dislike, and nothing wider.

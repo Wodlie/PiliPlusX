@@ -330,14 +330,22 @@ abstract final class SettingBoxKey {
 
   static const String foldDepth = 'foldDepth';
 
-  /// AI 远程判定（ContentGuard）的三项配置：开关、端点、模型。
+  /// AI 远程判定（ContentGuard）的四项配置：开关、端点、模型，以及「端点无需
+  /// 鉴权」。
   ///
   /// 放在 `setting` 而不是 ContentGuard 专用 box，是因为它们不是秘密：用户理应
   /// 能在设置备份/WebDAV 里带上自己填的端点与模型（另有一把不导出的密钥，见
   /// `ContentGuardStorageKeys.aiApiKey`）。
+  ///
+  /// [contentGuardAiAllowNoKey] 与端点一起被备份带走是刻意的：它是用户对某个
+  /// 端点的显式声明（局域网里的 Ollama / vLLM 不接受也不检查 Authorization），
+  /// 不是凭证。反过来，旧备份里没有这个键时读成 false，也就是「仍然需要密钥」，
+  /// 因此把一份旧备份恢复到新设备上，不会让一个「有端点、无密钥」的配置自己
+  /// 开始外发。
   static const String contentGuardAiEnabled = 'contentGuardAiEnabled',
       contentGuardAiEndpoint = 'contentGuardAiEndpoint',
-      contentGuardAiModel = 'contentGuardAiModel';
+      contentGuardAiModel = 'contentGuardAiModel',
+      contentGuardAiAllowNoKey = 'contentGuardAiAllowNoKey';
 }
 
 abstract final class LocalCacheKey {

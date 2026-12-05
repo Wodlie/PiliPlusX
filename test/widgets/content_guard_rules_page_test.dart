@@ -711,7 +711,7 @@ void main() {
     );
     await generate(tester, '不想看剧透');
 
-    expect(find.text('未配置 API Key'), findsOneWidget);
+    expect(find.textContaining('未配置 API Key'), findsOneWidget);
     expect(
       find.byKey(const Key('contentGuardRulesDraftError')),
       findsOneWidget,

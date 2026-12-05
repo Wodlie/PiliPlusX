@@ -186,8 +186,12 @@ class VideoReplyController extends RootReplyController
   ///
   /// 实例缓存：一次列表提交会连读几次（[syncContentGuard] 的门禁判定、
   /// `_scheduleAiVerdicts` 的门禁与取用），每次取 getter 都新建一个 provider
-  /// 就是纯浪费。缓存键含 endpoint/key/model —— 任一变化都丢弃旧实例：旧实例
-  /// 仍带着旧端点与旧密钥，复用它等于用过期凭证发请求。
+  /// 就是纯浪费。缓存键含 endpoint/key/model/allowNoKey —— 任一变化都丢弃旧
+  /// 实例：旧实例仍带着旧端点、旧密钥与旧的鉴权策略，复用它等于用过期凭证
+  /// 发请求。
+  ///
+  /// 密钥为空不再是拒绝的理由：用户显式声明端点无需鉴权时，空密钥正是他要的
+  /// 配置（见 `contentGuardAiCredentialReady`）。没有这份声明，门禁照旧关闭。
   AiVerdictTransport? _buildAiTransport() {
     final endpoint = Pref.contentGuardAiEndpoint;
     final model = Pref.contentGuardAiModel;
@@ -200,16 +204,34 @@ class VideoReplyController extends RootReplyController
     // is outside `exportAllSettings`, so a WebDAV backup cannot carry it off
     // the device.
     final key = AiCredentials.read(HiveKeyValueStore(box));
-    if (key == null || key.isEmpty) return null;
-    final cacheKey = endpoint + '|' + model + '|' + key;
+    // An empty key is not a refusal by itself any more: an endpoint the user
+    // declared as needing no auth sends without one. Without that declaration
+    // the gate still closes here, exactly as before.
+    final allowNoKey = Pref.contentGuardAiAllowNoKey;
+    if (!contentGuardAiCredentialReady(key, allowNoKey: allowNoKey)) {
+      return null;
+    }
+    // allowNoKey is part of the cache key: two providers for the same endpoint
+    // and key that disagree about the Authorization header are two different
+    // credential strategies, and handing back the old one would keep sending
+    // (or keep suppressing) the header the user just changed.
+    final cacheKey =
+        endpoint +
+        '|' +
+        model +
+        '|' +
+        (key ?? '') +
+        '|' +
+        allowNoKey.toString();
     if (_aiTransport != null && _aiTransportKey == cacheKey) {
       return _aiTransport;
     }
     _aiTransportKey = cacheKey;
     return _aiTransport = ContentGuardAiProvider(
       endpoint: endpoint,
-      apiKey: key,
+      apiKey: key ?? '',
       model: model,
+      allowNoKey: allowNoKey,
     );
   }
 
