@@ -3,15 +3,23 @@ import 'dart:io';
 import 'package:PiliPlus/pages/common/reply/reply_guard_feedback.dart';
 import 'package:PiliPlus/pages/setting/pages/content_guard_profile.dart';
 import 'package:PiliPlus/services/content_guard/feedback/feedback_event.dart';
+import 'package:PiliPlus/services/content_guard/feedback/feedback_recorder.dart';
 import 'package:PiliPlus/services/content_guard/feedback/profile_atom.dart';
 import 'package:PiliPlus/services/content_guard/feedback/profile_repository.dart';
+import 'package:PiliPlus/services/content_guard/rules/rule_draft_transport.dart';
+import 'package:PiliPlus/models/common/account_type.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/accounts/account.dart';
+import 'package:PiliPlus/utils/accounts/account_health.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 立场画像页：列表、停用、删单条、清空、改文本、以及 box 打不开时的降级。
+/// 立场画像页：列表、启停、删单条、清空、改文本、手动添加、从反馈提炼，以及
+/// box 打不开时的降级。
 ///
 /// 全部走真实的 Hive box（临时目录）而不是内存 fake：页面本身的输入就是
 /// `contentGuardProfileRepository(Accounts.main)`，换成 fake 就等于把「读的是哪个
@@ -24,14 +32,27 @@ ProfileRepository _repo() {
   return repository!;
 }
 
+FeedbackRecorder _recorder() {
+  final recorder = contentGuardFeedbackRecorder(Accounts.main);
+  expect(recorder, isNotNull, reason: '临时 box 已打开，账本不该为空');
+  return recorder!;
+}
+
 const String _emptyHint = '还没有积累任何立场。你点踩、举报或屏蔽的评论会慢慢沉淀成一句话。';
 const String _unavailableHint = '独立存储不可用，暂时无法显示立场画像';
+const String _footerHint = '保存后，下一次评论判定会带上这些立场。';
+const String _noFeedbackHint = '还没有可提炼的反馈';
+const String _unconfiguredHint = '请先在「AI 判定服务配置」里填写端点、模型与 Key';
 
 /// 一个普通的 MaterialApp：页面本身不依赖 GetX（确认框用的是 Navigator.pop），
 /// 所以宿主也不需要 GetMaterialApp。
-Widget _host(Widget child) => MaterialApp(home: child);
+///
+/// 挂上 FlutterSmartDialog 的 builder：账本为空/未配置 AI 时页面用 toast 说明，
+/// 没有这个 builder 那条提示就只会是一段没人接的调用。
+Widget _host(Widget child) =>
+    MaterialApp(builder: FlutterSmartDialog.init(), home: child);
 
-/// 默认 800x600 里几行列表 + AppBar 放得下，但显式钉住更稳：
+/// 默认 800x600 里几行列表 + AppBar + 底部说明放得下，但显式钉住更稳：
 /// 逻辑尺寸 = physicalSize / dpr，只改前者会有宿主机差异。
 void _useTallSurface(WidgetTester tester) {
   tester.view
@@ -88,14 +109,94 @@ Future<void> _seed(
   }
 });
 
-Future<void> _pumpPage(WidgetTester tester) async {
-  await tester.pumpWidget(_host(const ContentGuardProfilePage()));
-  await tester.pump();
+/// 直接写账本，页面之后再从 box 读到同一批事件。
+Future<void> _seedEvents(
+  WidgetTester tester,
+  List<FeedbackEvent> events,
+) => _real(tester, () async {
+  final recorder = _recorder();
+  for (final event in events) {
+    await recorder.record(event);
+  }
+});
+
+/// 一条把常见字段都填上的反馈事件。
+FeedbackEvent _event(
+  String id,
+  FeedbackKind kind, {
+  String? text,
+  int at = 0,
+}) => FeedbackEvent(
+  accountScopeId: _recorder().accountScopeId,
+  target: FeedbackTarget.comment,
+  targetId: id,
+  kind: kind,
+  occurredAtMs: at,
+  targetText: text,
+);
+
+/// 提炼用的桩传输：测试里不联网，也不读设置里的端点与密钥。
+///
+/// 只替换这一条通道：页面其余部分（仓库、box、账号 scope）仍然是真实对象，
+/// 因为「采纳有没有真的写进那个 box」正是要验的东西。
+final class _StubDraftTransport implements RuleDraftTransport {
+  _StubDraftTransport({required this.raw, this.error});
+
+  final String raw;
+  final RuleDraftException? error;
+
+  /// 调用次数：用来证明提示只发一次、重试是真的再发一次。
+  int calls = 0;
+
+  /// 收到的最后一整份提示，用来断言它不含可定位到人的内容。
+  String? lastPrompt;
+
+  @override
+  Future<String> draftRules(String prompt) async {
+    calls++;
+    lastPrompt = prompt;
+    final failure = error;
+    if (failure != null) {
+      throw failure;
+    }
+    return raw;
+  }
 }
+
+/// 两条候选：一条 against、一条 inFavor，各自的证据来源不同。
+const String _twoCandidateAnswer =
+    '[{"text":"不想看剧透","polarity":"against","evidence":[0]},'
+    '{"text":"喜欢科普","polarity":"inFavor","evidence":[2]}]';
+
+Future<void> _pumpPage(WidgetTester tester, {RuleDraftTransport? transport}) =>
+    tester.pumpWidget(
+      _host(ContentGuardProfilePage(draftTransport: transport)),
+    );
 
 Switch _rowSwitch(WidgetTester tester, String id) => tester.widget<Switch>(
   find.byKey(ValueKey<String>('contentGuardProfileSwitch-$id')),
 );
+
+/// 切到一个与主账号不同 scope 的回复账号。
+///
+/// 用真实的 [Accounts] 注册表（页面自己也是从那里取 `Accounts.reply`）：
+/// 换成假对象就等于把「作用域一致 / 不一致」这个判断一起替换掉了。
+void _useDistinctReplyAccount() {
+  final main = Accounts.main;
+  final mainScope = AccountHealthIdentity.capture(main);
+  // 主账号同一个 mid 会给出同一个 durableId，所以这里必须换一个 mid。
+  final otherMid = mainScope.mid + 9001;
+  final other = LoginAccount(
+    BiliCookieJar.fromJson({
+      'DedeUserID': '$otherMid',
+      'bili_jct': 'csrf_$otherMid',
+      'SESSDATA': 'sess_$otherMid',
+    }),
+    'ACCESS_KEY_$otherMid',
+    'REFRESH_$otherMid',
+  )..activated = true;
+  Accounts.accountMode[AccountType.reply.index] = other;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -119,222 +220,701 @@ void main() {
     }
   });
 
-  /// 每个用例都从空画像开始：所有用例共用同一个 guest 持久 bucket。
-  Future<void> resetProfile(WidgetTester tester) =>
-      _real(tester, () => _repo().clear());
-
-  testWidgets('lists_enabled_and_disabled_atoms', (tester) async {
-    _useTallSurface(tester);
-    await resetProfile(tester);
-    await _seed(tester, [
-      ('抽奖评论', ProfilePolarity.against, FeedbackKind.dislike),
-      ('钓鱼标题', ProfilePolarity.against, FeedbackKind.report),
-    ]);
-
-    // 停用一条：列表仍必须把它列出来，否则用户没有地方重新启用。
-    final target = _repo().atoms(enabledOnly: false).last;
-    await _real(tester, () => _repo().setEnabled(target.id, false));
-
-    await _pumpPage(tester);
-
-    expect(find.text('抽奖评论'), findsOneWidget);
-    expect(find.text('钓鱼标题'), findsOneWidget);
-    expect(find.byType(Switch), findsNWidgets(2));
-    expect(_rowSwitch(tester, target.id).value, isFalse);
-    // 次数字样只在 hits > 1 时出现，这里每条都只出现一次。
-    expect(find.textContaining('次'), findsNothing);
-
-    await _settleTimers(tester);
+  /// 每个用例都从空画像、空账本开始：所有用例共用同一个 guest 持久 bucket。
+  Future<void> resetAll(WidgetTester tester) => _real(tester, () async {
+    await _repo().clear();
+    await _recorder().clear();
   });
 
-  testWidgets('toggling_switch_persists', (tester) async {
-    _useTallSurface(tester);
-    await resetProfile(tester);
-    await _seed(tester, [
-      ('抽奖评论', ProfilePolarity.against, FeedbackKind.dislike),
-    ]);
-
-    final atom = _repo().atoms(enabledOnly: false).single;
-    expect(atom.enabled, isTrue);
-
-    await _pumpPage(tester);
-    await tester.tap(
-      find.byKey(ValueKey<String>('contentGuardProfileSwitch-$atom.id')),
-    );
-    await _flushRealAsync(tester);
-
-    // 断言读的是仓库本身，不是界面：页面重建后的 Switch 也一并核对。
-    final readBack = _repo().atoms(enabledOnly: false).single;
-    expect(readBack.enabled, isFalse);
-    expect(_repo().atoms(), isEmpty);
-    expect(_rowSwitch(tester, atom.id).value, isFalse);
-
-    await _settleTimers(tester);
+  /// 干净的门禁状态：三项设置键与密钥都清空，等于「用户从没配过 AI」。
+  Future<void> resetAi(WidgetTester tester) => _real(tester, () async {
+    await GStorage.setting.delete(SettingBoxKey.contentGuardAiEnabled);
+    await GStorage.setting.delete(SettingBoxKey.contentGuardAiEndpoint);
+    await GStorage.setting.delete(SettingBoxKey.contentGuardAiModel);
   });
 
-  testWidgets('deleting_one_keeps_the_others', (tester) async {
-    _useTallSurface(tester);
-    await resetProfile(tester);
-    await _seed(tester, [
-      ('抽奖评论', ProfilePolarity.against, FeedbackKind.dislike),
-      ('钓鱼标题', ProfilePolarity.against, FeedbackKind.report),
-    ]);
-
-    final doomed = _repo().atoms(enabledOnly: false).first;
-    final survivor = _repo().atoms(enabledOnly: false).last;
-    expect(doomed.text, isNot(survivor.text));
-
-    await _pumpPage(tester);
-    await tester.tap(
-      find.byKey(ValueKey<String>('contentGuardProfileDelete-${doomed.id}')),
+  /// 仓库层是「同文本第二次 hits+1 而非新增」，与解码层的静默丢弃是两件事：
+  /// 前者是 add 的语义，后者是「重跑不该给同一批证据加权」。
+  test('re_adding_the_same_text_is_hits_plus_one_not_a_new_row', () async {
+    await _repo().clear();
+    await _repo().add(
+      text: '不想看剧透',
+      polarity: ProfilePolarity.against,
+      sourceKind: FeedbackKind.like,
     );
-    await _flushRealAsync(tester);
+    await _repo().add(
+      text: '不想看剧透',
+      polarity: ProfilePolarity.against,
+      sourceKind: FeedbackKind.like,
+    );
 
-    final remaining = _repo().atoms(enabledOnly: false);
-    expect(remaining, hasLength(1));
-    expect(remaining.single.id, survivor.id);
-    expect(remaining.single.text, survivor.text);
-    expect(find.text(doomed.text), findsNothing);
-    expect(find.text(survivor.text), findsOneWidget);
-
-    await _settleTimers(tester);
+    final atoms = _repo().atoms(enabledOnly: false);
+    expect(atoms, hasLength(1));
+    expect(atoms.single.hits, 2);
   });
 
-  testWidgets('clear_empties_the_list', (tester) async {
-    _useTallSurface(tester);
-    await resetProfile(tester);
-    await _seed(tester, [
-      ('抽奖评论', ProfilePolarity.against, FeedbackKind.dislike),
-      ('钓鱼标题', ProfilePolarity.against, FeedbackKind.report),
-    ]);
+  group('list', () {
+    testWidgets('lists_enabled_and_disabled_atoms', (tester) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await _seed(tester, [
+        ('抽奖评论', ProfilePolarity.against, FeedbackKind.dislike),
+        ('钓鱼标题', ProfilePolarity.against, FeedbackKind.report),
+      ]);
 
-    await _pumpPage(tester);
-    await tester.tap(find.byKey(const Key('contentGuardProfileClear')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+      // 停用一条：列表仍必须把它列出来，否则用户没有地方重新启用。
+      final target = _repo().atoms(enabledOnly: false).last;
+      await _real(tester, () => _repo().setEnabled(target.id, false));
 
-    // 清空是范围操作，必须先确认；对话框里的「确认」才真正清。
-    expect(find.text('确认清空'), findsOneWidget);
-    await tester.tap(
-      find.byKey(const Key('contentGuardProfileClearConfirm')),
-    );
-    await _flushRealAsync(tester);
-
-    expect(_repo().atoms(enabledOnly: false), isEmpty);
-    expect(find.text(_emptyHint), findsOneWidget);
-    expect(find.byType(Switch), findsNothing);
-
-    await _settleTimers(tester);
-  });
-
-  testWidgets('empty_profile_shows_the_explanation', (tester) async {
-    _useTallSurface(tester);
-    await resetProfile(tester);
-
-    await _pumpPage(tester);
-
-    expect(find.text(_emptyHint), findsOneWidget);
-    expect(find.byType(Switch), findsNothing);
-    // 空画像下清空没有意义：按钮在，但不可点。
-    expect(
-      tester
-          .widget<IconButton>(
-            find.byKey(const Key('contentGuardProfileClear')),
-          )
-          .onPressed,
-      isNull,
-    );
-
-    await _settleTimers(tester);
-  });
-
-  testWidgets('edit_collision_shows_a_message_and_changes_nothing', (
-    tester,
-  ) async {
-    _useTallSurface(tester);
-    await resetProfile(tester);
-    await _seed(tester, [
-      ('抽奖评论', ProfilePolarity.against, FeedbackKind.dislike),
-      ('钓鱼标题', ProfilePolarity.against, FeedbackKind.report),
-    ]);
-
-    final edited = _repo().atoms(enabledOnly: false).first;
-    final other = _repo().atoms(enabledOnly: false).last;
-    expect(other.text, isNot(edited.text));
-
-    await _pumpPage(tester);
-    await tester.tap(find.text(edited.text));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-
-    // 改成另一条已经存在的文本：updateText 拒绝写入。
-    await tester.enterText(
-      find.byKey(const Key('contentGuardProfileEditField')),
-      other.text,
-    );
-    await tester.tap(find.byKey(const Key('contentGuardProfileEditSave')));
-    await _flushShort(tester);
-
-    // 提示只在拒绝写入时出现；撞文本时 updateText 返回 false。
-    expect(find.text('已有相同的立场'), findsWidgets);
-    final after = _repo().atoms(enabledOnly: false);
-    expect(after, hasLength(2));
-    expect(
-      after.map((atom) => atom.text).toSet(),
-      <String>{'抽奖评论', '钓鱼标题'},
-    );
-
-    await _settleTimers(tester);
-  });
-
-  testWidgets('editing_successfully_rewrites_the_sentence', (tester) async {
-    _useTallSurface(tester);
-    await resetProfile(tester);
-    await _seed(tester, [
-      ('抽奖评论', ProfilePolarity.against, FeedbackKind.dislike),
-    ]);
-
-    final atom = _repo().atoms(enabledOnly: false).single;
-    await _pumpPage(tester);
-    await tester.tap(find.text(atom.text));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-
-    await tester.enterText(
-      find.byKey(const Key('contentGuardProfileEditField')),
-      '机器人刷评论',
-    );
-    await tester.tap(find.byKey(const Key('contentGuardProfileEditSave')));
-    await _flushRealAsync(tester);
-
-    final readBack = _repo().atoms(enabledOnly: false).single;
-    expect(readBack.id, atom.id);
-    expect(readBack.text, '机器人刷评论');
-    // 编辑不是新增：次数与停用状态都原样带过去。
-    expect(readBack.hits, atom.hits);
-    expect(readBack.enabled, atom.enabled);
-    expect(find.text('机器人刷评论'), findsOneWidget);
-    expect(find.text(atom.text), findsNothing);
-
-    await _settleTimers(tester);
-  });
-
-  testWidgets('degrades_without_the_box', (tester) async {
-    _useTallSurface(tester);
-
-    final savedBox = GStorage.contentGuard;
-    GStorage.contentGuard = null;
-    try {
       await _pumpPage(tester);
+      await tester.pump();
 
-      expect(find.text(_unavailableHint), findsOneWidget);
-      // 不是提示后照常提供入口：这里根本没有可读写的入口。
-      expect(find.byType(Switch), findsNothing);
-      expect(find.byKey(const Key('contentGuardProfileClear')), findsNothing);
-      expect(find.text(_emptyHint), findsNothing);
-    } finally {
-      GStorage.contentGuard = savedBox;
+      expect(find.text('抽奖评论'), findsOneWidget);
+      expect(find.text('钓鱼标题'), findsOneWidget);
+      expect(find.byType(Switch), findsNWidgets(2));
+      expect(_rowSwitch(tester, target.id).value, isFalse);
+      // 次数字样只在 hits > 1 时出现，这里每条都只出现一次。
+      expect(find.textContaining('次'), findsNothing);
+      expect(find.text(_footerHint), findsOneWidget);
+
       await _settleTimers(tester);
-    }
+    });
+
+    testWidgets('empty_profile_shows_the_explanation', (tester) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+
+      await _pumpPage(tester);
+      await tester.pump();
+
+      expect(find.text(_emptyHint), findsOneWidget);
+      expect(find.byType(Switch), findsNothing);
+      // 空画像下清空没有意义：按钮在，但不可点。
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byKey(const Key('contentGuardProfileClear')),
+            )
+            .onPressed,
+        isNull,
+      );
+      // 空画像下两条写入口都仍然可用：它们就是唯一的写入路径。
+      expect(
+        tester
+            .widget<IconButton>(find.byKey(const Key('contentGuardProfileAdd')))
+            .onPressed,
+        isNotNull,
+      );
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byKey(const Key('contentGuardProfileDistill')),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      expect(find.text(_footerHint), findsOneWidget);
+
+      await _settleTimers(tester);
+    });
+
+    testWidgets('toggling_switch_persists', (tester) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await _seed(tester, [
+        ('抽奖评论', ProfilePolarity.against, FeedbackKind.dislike),
+      ]);
+
+      final atom = _repo().atoms(enabledOnly: false).single;
+      expect(atom.enabled, isTrue);
+
+      await _pumpPage(tester);
+      await tester.pump();
+      await tester.tap(
+        find.byKey(ValueKey<String>('contentGuardProfileSwitch-${atom.id}')),
+      );
+      await _flushRealAsync(tester);
+
+      // 断言读的是仓库本身，不是界面：页面重建后的 Switch 也一并核对。
+      final readBack = _repo().atoms(enabledOnly: false).single;
+      expect(readBack.enabled, isFalse);
+      expect(_repo().atoms(), isEmpty);
+      expect(_rowSwitch(tester, atom.id).value, isFalse);
+
+      await _settleTimers(tester);
+    });
+
+    testWidgets('deleting_one_keeps_the_others', (tester) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await _seed(tester, [
+        ('抽奖评论', ProfilePolarity.against, FeedbackKind.dislike),
+        ('钓鱼标题', ProfilePolarity.against, FeedbackKind.report),
+      ]);
+
+      final doomed = _repo().atoms(enabledOnly: false).first;
+      final survivor = _repo().atoms(enabledOnly: false).last;
+      expect(doomed.text, isNot(survivor.text));
+
+      await _pumpPage(tester);
+      await tester.pump();
+      await tester.tap(
+        find.byKey(
+          ValueKey<String>('contentGuardProfileDelete-${doomed.id}'),
+        ),
+      );
+      await _flushRealAsync(tester);
+
+      final remaining = _repo().atoms(enabledOnly: false);
+      expect(remaining, hasLength(1));
+      expect(remaining.single.id, survivor.id);
+      expect(remaining.single.text, survivor.text);
+      expect(find.text(doomed.text), findsNothing);
+      expect(find.text(survivor.text), findsOneWidget);
+
+      await _settleTimers(tester);
+    });
+
+    testWidgets('clear_empties_the_list', (tester) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await _seed(tester, [
+        ('抽奖评论', ProfilePolarity.against, FeedbackKind.dislike),
+        ('钓鱼标题', ProfilePolarity.against, FeedbackKind.report),
+      ]);
+
+      await _pumpPage(tester);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('contentGuardProfileClear')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 清空是范围操作，必须先确认；对话框里的「确认」才真正清。
+      expect(find.text('确认清空'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const Key('contentGuardProfileClearConfirm')),
+      );
+      await _flushRealAsync(tester);
+
+      expect(_repo().atoms(enabledOnly: false), isEmpty);
+      expect(find.text(_emptyHint), findsOneWidget);
+      expect(find.byType(Switch), findsNothing);
+
+      await _settleTimers(tester);
+    });
+
+    testWidgets('edit_collision_shows_a_message_and_changes_nothing', (
+      tester,
+    ) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await _seed(tester, [
+        ('抽奖评论', ProfilePolarity.against, FeedbackKind.dislike),
+        ('钓鱼标题', ProfilePolarity.against, FeedbackKind.report),
+      ]);
+
+      final edited = _repo().atoms(enabledOnly: false).first;
+      final other = _repo().atoms(enabledOnly: false).last;
+      expect(other.text, isNot(edited.text));
+
+      await _pumpPage(tester);
+      await tester.pump();
+      await tester.tap(find.text(edited.text));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 改成另一条已经存在的文本：updateText 拒绝写入。
+      await tester.enterText(
+        find.byKey(const Key('contentGuardProfileEditField')),
+        other.text,
+      );
+      await tester.tap(find.byKey(const Key('contentGuardProfileEditSave')));
+      await _flushShort(tester);
+
+      // 提示只在拒绝写入时出现；撞文本时 updateText 返回 false。
+      expect(find.text('已有相同的立场'), findsWidgets);
+      final after = _repo().atoms(enabledOnly: false);
+      expect(after, hasLength(2));
+      expect(after.map((atom) => atom.text).toSet(), <String>{
+        '抽奖评论',
+        '钓鱼标题',
+      });
+
+      await _settleTimers(tester);
+    });
+
+    testWidgets('editing_successfully_rewrites_the_sentence', (tester) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await _seed(tester, [
+        ('抽奖评论', ProfilePolarity.against, FeedbackKind.dislike),
+      ]);
+
+      final atom = _repo().atoms(enabledOnly: false).single;
+      await _pumpPage(tester);
+      await tester.pump();
+      await tester.tap(find.text(atom.text));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(
+        find.byKey(const Key('contentGuardProfileEditField')),
+        '机器人刷评论',
+      );
+      await tester.tap(find.byKey(const Key('contentGuardProfileEditSave')));
+      await _flushRealAsync(tester);
+
+      final readBack = _repo().atoms(enabledOnly: false).single;
+      expect(readBack.id, atom.id);
+      expect(readBack.text, '机器人刷评论');
+      // 编辑不是新增：次数与停用状态都原样带过去。
+      expect(readBack.hits, atom.hits);
+      expect(readBack.enabled, atom.enabled);
+      expect(find.text('机器人刷评论'), findsOneWidget);
+      expect(find.text(atom.text), findsNothing);
+
+      await _settleTimers(tester);
+    });
+
+    testWidgets('degrades_without_the_box', (tester) async {
+      _useTallSurface(tester);
+
+      final savedBox = GStorage.contentGuard;
+      GStorage.contentGuard = null;
+      try {
+        await _pumpPage(tester);
+        await tester.pump();
+
+        expect(find.text(_unavailableHint), findsOneWidget);
+        // 不是提示后照常提供入口：这里根本没有可读写的入口。
+        expect(find.byType(Switch), findsNothing);
+        expect(find.byKey(const Key('contentGuardProfileClear')), findsNothing);
+        expect(
+          find.byKey(const Key('contentGuardProfileAdd')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('contentGuardProfileDistill')),
+          findsNothing,
+        );
+        expect(find.text(_emptyHint), findsNothing);
+        expect(find.text(_footerHint), findsNothing);
+      } finally {
+        GStorage.contentGuard = savedBox;
+        await _settleTimers(tester);
+      }
+    });
+  });
+
+  group('add_manually', () {
+    testWidgets('adds_an_atom_with_the_chosen_polarity', (tester) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await resetAi(tester);
+
+      await _pumpPage(tester);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('contentGuardProfileAdd')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 空输入不能确定。
+      expect(
+        tester
+            .widget<TextButton>(
+              find.byKey(const Key('contentGuardProfileAddConfirm')),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      await tester.enterText(
+        find.byKey(const Key('contentGuardProfileAddInput')),
+        '不想看剧透',
+      );
+      await tester.pump();
+      expect(
+        tester
+            .widget<TextButton>(
+              find.byKey(const Key('contentGuardProfileAddConfirm')),
+            )
+            .onPressed,
+        isNotNull,
+      );
+
+      await tester.tap(find.byKey(const Key('contentGuardProfileAddConfirm')));
+      await _flushRealAsync(tester);
+
+      final atoms = _repo().atoms(enabledOnly: false);
+      expect(atoms, hasLength(1));
+      expect(atoms.single.text, '不想看剧透');
+      expect(atoms.single.polarity, ProfilePolarity.against);
+      // 手动条目没有证据支撑，来源固定为最弱的 kind。
+      expect(atoms.single.sourceKind, FeedbackKind.like);
+      expect(atoms.single.hits, 1);
+      expect(find.text('不想看剧透'), findsOneWidget);
+      expect(find.text(_emptyHint), findsNothing);
+
+      await _settleTimers(tester);
+    });
+
+    testWidgets('the_inFavor_option_is_honoured', (tester) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await resetAi(tester);
+
+      await _pumpPage(tester);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('contentGuardProfileAdd')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(
+        find.byKey(const Key('contentGuardProfileAddInput')),
+        '喜欢科普区',
+      );
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('contentGuardProfileAddPolarity-inFavor'),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('contentGuardProfileAddConfirm')));
+      await _flushRealAsync(tester);
+
+      final atom = _repo().atoms(enabledOnly: false).single;
+      expect(atom.polarity, ProfilePolarity.inFavor);
+      expect(atom.text, '喜欢科普区');
+      expect(atom.sourceKind, FeedbackKind.like);
+
+      await _settleTimers(tester);
+    });
+
+    testWidgets('a_blank_input_never_reaches_the_repository', (tester) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await resetAi(tester);
+
+      await _pumpPage(tester);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('contentGuardProfileAdd')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(
+        find.byKey(const Key('contentGuardProfileAddInput')),
+        '   ',
+      );
+      await tester.pump();
+      expect(
+        tester
+            .widget<TextButton>(
+              find.byKey(const Key('contentGuardProfileAddConfirm')),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      await tester.tap(find.text('取消'));
+      await _flushShort(tester);
+      expect(_repo().atoms(enabledOnly: false), isEmpty);
+
+      await _settleTimers(tester);
+    });
+
+    testWidgets('a_repeat_of_the_same_text_is_hits_plus_one_not_a_new_row', (
+      tester,
+    ) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await resetAi(tester);
+      await _seed(tester, [
+        ('不想看剧透', ProfilePolarity.against, FeedbackKind.like),
+      ]);
+
+      await _pumpPage(tester);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('contentGuardProfileAdd')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.enterText(
+        find.byKey(const Key('contentGuardProfileAddInput')),
+        '不想看剧透',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('contentGuardProfileAddConfirm')));
+      await _flushRealAsync(tester);
+
+      final atoms = _repo().atoms(enabledOnly: false);
+      // 同文同向不是错误：仓库按文本去重，第二次只加 hits。
+      expect(atoms, hasLength(1));
+      expect(atoms.single.hits, 2);
+      expect(atoms.single.polarity, ProfilePolarity.against);
+
+      await _settleTimers(tester);
+    });
+  });
+
+  group('distill', () {
+    testWidgets('prompts_configuration_when_the_transport_is_null', (
+      tester,
+    ) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await resetAi(tester);
+      await _seedEvents(tester, [
+        _event('r1', FeedbackKind.report, text: '剧透狗别发了'),
+      ]);
+
+      // 不注入传输：页面走真实门禁，此刻三项设置全空。
+      await _pumpPage(tester);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('contentGuardProfileDistill')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 关键：没有打开对话框，而是直接指路。
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.byKey(const Key('contentGuardProfileCandidate-0')),
+        findsNothing,
+      );
+      expect(find.text(_unconfiguredHint), findsOneWidget);
+      expect(_repo().atoms(enabledOnly: false), isEmpty);
+
+      await _flushRealAsync(tester);
+      expect(find.text(_unconfiguredHint), findsNothing);
+      await _settleTimers(tester);
+    });
+
+    testWidgets('says_there_is_nothing_to_distill_on_an_empty_ledger', (
+      tester,
+    ) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await resetAi(tester);
+
+      final transport = _StubDraftTransport(raw: _twoCandidateAnswer);
+      await _pumpPage(tester, transport: transport);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('contentGuardProfileDistill')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text(_noFeedbackHint), findsOneWidget);
+      // 空账本不配置 AI 也不连网：一次请求都不该发出去。
+      expect(transport.calls, 0);
+
+      await _flushRealAsync(tester);
+      await _settleTimers(tester);
+    });
+
+    testWidgets('shows_candidates_and_writes_the_selected_ones', (
+      tester,
+    ) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await resetAi(tester);
+      // 证据下标与 _twoCandidateAnswer 对应：0 = report，2 = like。
+      await _seedEvents(tester, [
+        _event('r1', FeedbackKind.report, text: '剧透狗别发了', at: 100),
+        _event('r2', FeedbackKind.dislike, text: '又是抽奖', at: 200),
+        _event('r3', FeedbackKind.like, text: '这个科普不错', at: 300),
+      ]);
+
+      final transport = _StubDraftTransport(raw: _twoCandidateAnswer);
+      await _pumpPage(tester, transport: transport);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('contentGuardProfileDistill')));
+      await _flushShort(tester);
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(transport.calls, 1);
+      expect(find.text('不想看剧透'), findsOneWidget);
+      expect(find.text('喜欢科普'), findsOneWidget);
+      // 副标题：极性 + 本地回查的来源 + 证据条数。
+      expect(find.text('不想要这类 · 举报 · 1 条证据'), findsOneWidget);
+      expect(find.text('喜欢这类 · 点赞 · 1 条证据'), findsOneWidget);
+      // 默认全选。
+      expect(find.text('采纳选中的 2 条'), findsOneWidget);
+
+      // 取消第二条之后只剩一条。
+      await tester.tap(
+        find.byKey(const ValueKey<String>('contentGuardProfileCandidate-1')),
+      );
+      await tester.pump();
+      expect(find.text('采纳选中的 1 条'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('contentGuardProfileAccept')));
+      await _flushRealAsync(tester);
+
+      final atoms = _repo().atoms(enabledOnly: false);
+      expect(atoms, hasLength(1));
+      expect(atoms.single.text, '不想看剧透');
+      expect(atoms.single.polarity, ProfilePolarity.against);
+      // 来源是本地回查出来的 report，不是模型说的那个。
+      expect(atoms.single.sourceKind, FeedbackKind.report);
+      expect(find.text('不想看剧透'), findsOneWidget);
+
+      await _settleTimers(tester);
+    });
+
+    testWidgets('the_prompt_carries_no_identifier', (tester) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await resetAi(tester);
+      await _seedEvents(tester, [
+        _event('r1', FeedbackKind.report, text: '剧透狗别发了', at: 100),
+        _event('r2', FeedbackKind.dislike, text: '又是抽奖', at: 200),
+      ]);
+
+      final transport = _StubDraftTransport(raw: _twoCandidateAnswer);
+      await _pumpPage(tester, transport: transport);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('contentGuardProfileDistill')));
+      await _flushShort(tester);
+
+      final prompt = transport.lastPrompt;
+      expect(prompt, isNotNull);
+      // 请求里只有评论正文这类素材，没有评论 id、账号 scope 或举报理由。
+      for (final needle in <String>[
+        'r1',
+        'r2',
+        'targetId',
+        'accountScopeId',
+        'reasonDesc',
+        _recorder().accountScopeId,
+      ]) {
+        expect(prompt!.contains(needle), isFalse, reason: needle);
+      }
+
+      await tester.tap(find.text('关闭'));
+      await _flushShort(tester);
+      await _settleTimers(tester);
+    });
+
+    testWidgets('accepting_the_same_batch_twice_does_not_double_count', (
+      tester,
+    ) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await resetAi(tester);
+      await _seedEvents(tester, [
+        _event('r1', FeedbackKind.report, text: '剧透狗别发了', at: 100),
+      ]);
+      // 让桩永远回同一条候选。
+      final transport = _StubDraftTransport(
+        raw: '[{"text":"不想看剧透","polarity":"against","evidence":[0]}]',
+      );
+
+      await _pumpPage(tester, transport: transport);
+      await tester.pump();
+
+      Future<void> runOnce() async {
+        await tester.tap(find.byKey(const Key('contentGuardProfileDistill')));
+        await _flushShort(tester);
+        final accept = find.byKey(const Key('contentGuardProfileAccept'));
+        // 第二轮同文本候选在解码阶段就被丢掉，一条都不剩，也就没有可采纳的按钮。
+        if (accept.evaluate().isNotEmpty) {
+          await tester.tap(accept);
+        }
+        await _flushRealAsync(tester);
+      }
+
+      await runOnce();
+      expect(_repo().atoms(enabledOnly: false), hasLength(1));
+
+      await runOnce();
+
+      // 第二次：同文本候选在解码阶段就被静默丢弃（不计入 rejected），
+      // 所以一条也没采纳，画像没有 double count。
+      final atoms = _repo().atoms(enabledOnly: false);
+      expect(atoms, hasLength(1));
+      expect(atoms.single.hits, 1);
+
+      await _settleTimers(tester);
+    });
+
+    testWidgets('a_transport_error_is_shown_and_leaves_the_profile_alone', (
+      tester,
+    ) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await resetAi(tester);
+      await _seedEvents(tester, [
+        _event('r1', FeedbackKind.report, text: '剧透狗别发了', at: 100),
+      ]);
+
+      final transport = _StubDraftTransport(
+        raw: '[]',
+        error: const RuleDraftException(RuleDraftException.timeout),
+      );
+      await _pumpPage(tester, transport: transport);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('contentGuardProfileDistill')));
+      await _flushShort(tester);
+
+      expect(find.text('请求超时'), findsOneWidget);
+      expect(
+        find.byKey(const Key('contentGuardProfileDistillError')),
+        findsOneWidget,
+      );
+      // timeout 默认可重试，所以重试按钮在，且输入区（这里是候选区）还没出现。
+      expect(
+        find.byKey(const Key('contentGuardProfileAccept')),
+        findsNothing,
+      );
+
+      await tester.tap(find.text('关闭'));
+      await _flushShort(tester);
+      expect(_repo().atoms(enabledOnly: false), isEmpty);
+
+      await _settleTimers(tester);
+    });
+
+    testWidgets('a_scope_mismatch_writes_nothing_and_explains_why', (
+      tester,
+    ) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await resetAi(tester);
+      // 账本里有东西，但它可能属于另一个 scope；这里先把采集账号切成另一个号。
+      await _seedEvents(tester, [
+        _event('r1', FeedbackKind.report, text: '剧透狗别发了', at: 100),
+      ]);
+      await _real(tester, () async {
+        _useDistinctReplyAccount();
+      });
+      addTearDown(() {
+        Accounts.accountMode[AccountType.reply.index] = AnonymousAccount();
+      });
+
+      final transport = _StubDraftTransport(raw: _twoCandidateAnswer);
+      await _pumpPage(tester, transport: transport);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('contentGuardProfileDistill')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 作用域不一致：不读对方账本（一次请求都不发），不写画像，把原因说清楚。
+      expect(transport.calls, 0);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text(scopeMismatchHint), findsOneWidget);
+      expect(_repo().atoms(enabledOnly: false), isEmpty);
+      expect(_recorder().events(), isNotEmpty, reason: '账本本身没被清空');
+
+      await _settleTimers(tester);
+    });
   });
 }
