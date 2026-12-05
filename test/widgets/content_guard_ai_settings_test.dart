@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/pages/setting/models/block_filter_settings.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
 import 'package:PiliPlus/services/content_guard/storage/ai_credentials.dart';
@@ -9,6 +12,7 @@ import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,6 +33,36 @@ const Key _keyField = Key('contentGuardAiKeyField');
 const Key _clearKeyButton = Key('contentGuardAiClearKeyButton');
 const Key _saveButton = Key('contentGuardAiSaveButton');
 const Key _allowNoKeySwitch = Key('contentGuardAiAllowNoKey');
+
+/// 一条请求都出不了这个进程。
+///
+/// dio 的适配器是唯一的出网口（本工程 http/init.dart 的 Dio 就装在这里），所以
+/// 换掉它即可截住全部请求，不依赖 HttpOverrides。finger/spi 照实应答一份
+/// 服务端 buvid，其余路径回一个不触发重试的业务错误码——重试会留真实定时器。
+final class _OfflineAdapter implements HttpClientAdapter {
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) {
+    final bool fingerprint = options.path.contains('/x/frontend/finger/spi');
+    return Future<ResponseBody>.value(
+      ResponseBody.fromString(
+        fingerprint
+            ? '{"code":0,"data":{"b_3":"offline-buvid3","b_4":"offline-buvid4"}}'
+            : '{"code":-1,"message":"offline test stub"}',
+        200,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      ),
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
 
 NormalModel _normalModelByTitle(String title) => blockFilterSettings
     .whereType<NormalModel>()
@@ -52,9 +86,32 @@ void _useTallSurface(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
+/// 给真实事件循环一次时间片，再把这个用例 fake-async 里的微任务推完。
+///
+/// 对话框回调发起的 Hive 写分两段：先在内存 keystore 里同步生效，再 await 真实
+/// 文件 I/O。第二段的续体排在本用例的 fake-async zone 里，只有 `pump()` 能推进；
+/// 真实 I/O 本身只在 `runAsync()` 开着的时间片里跑。所以两者必须交替。
+///
+/// 顺序不能反。进了真实 zone 就没有 pump 了，而 hive_ce 的
+/// `ReadWriteSync.syncWrite` 会先 await 上一笔写的 completer：box 的写队列里
+/// 只要还压着一笔「fake zone 发起、续体没跑完」的写，真实 zone 里发出的下一笔就
+/// 永远等不到它——整个用例挂死到 dart_test 的 10 分钟上限，随后同一文件里每个用例
+/// 都撞上 `Reentrant call to runAsync() denied`。
+Future<void> _settleWrites(WidgetTester tester) async {
+  for (var i = 0; i < 2; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+  }
+}
+
 /// 在真实事件循环里跑一次真实 I/O：widget 测试体处于 fake-async，直接 await
 /// 一次 Hive 读写会把用例挂住，必须走 runAsync。
+///
+/// 进真实 zone 之前先把上一笔遗留的写推完，理由见 [_settleWrites]。
 Future<void> _real(WidgetTester tester, Future<void> Function() body) async {
+  await _settleWrites(tester);
   await tester.runAsync(body);
 }
 
@@ -75,12 +132,7 @@ Future<void> _resetState(WidgetTester tester) => _real(tester, () async {
 /// 两轮 runAsync 是因为写入由对话框回调发起、完成于真实事件循环：只 flush 一次
 /// 时断言可能早于落盘。末尾的长 pump 走完 SmartDialog 提示的计时器。
 Future<void> _flushRealAsync(WidgetTester tester) async {
-  for (var i = 0; i < 2; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 150)),
-    );
-    await tester.pump();
-  }
+  await _settleWrites(tester);
   await tester.pump(const Duration(milliseconds: 300));
   // 把提示的显示计时器走完，再走完它的退场动画：残留的 timer 会让用例在拆树时
   // 以 "A Timer is still pending" 失败。
@@ -90,6 +142,8 @@ Future<void> _flushRealAsync(WidgetTester tester) async {
 
 /// 收尾：拆树并把提示的计时器走完，否则用例会以 "A Timer is still pending" 结束。
 Future<void> _settleTimers(WidgetTester tester) async {
+  // 拆树前把写队列推干净：留下半笔写会毒化这个 box，后面的用例全都挂死。
+  await _settleWrites(tester);
   await tester.pumpWidget(const SizedBox.shrink());
   await tester.pump(const Duration(seconds: 5));
 }
@@ -113,14 +167,24 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late Directory tempDir;
+  late HttpClientAdapter originalAdapter;
+  late _OfflineAdapter offlineAdapter;
 
   setUpAll(() async {
     tempDir = await Directory.systemTemp.createTemp('pili_guard_ai_settings_');
     debugSetAppSupportDirPath(tempDir.path);
     await GStorage.init();
+    // 这个文件本身不碰 `Accounts`，但 `GStorage.init()` 之后的任何一次游客身份
+    // 解析都会发 /x/frontend/finger/spi（lib/utils/accounts/account.dart）。
+    // 先换掉 dio 的适配器，请求就出不了这个进程；顺带也不必再依赖
+    // flutter_test 的 HttpOverrides 兜底。
+    originalAdapter = Request.dio.httpClientAdapter;
+    offlineAdapter = _OfflineAdapter();
+    Request.dio.httpClientAdapter = offlineAdapter;
   });
 
   tearDownAll(() async {
+    Request.dio.httpClientAdapter = originalAdapter;
     await GStorage.close();
     if (tempDir.existsSync()) {
       await tempDir.delete(recursive: true);
