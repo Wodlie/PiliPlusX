@@ -75,12 +75,25 @@ void _useTallSurface(WidgetTester tester) {
 /// 的时间片里跑。两者必须交替，且轮数要够——不足会留下一笔没跑完的写，下一笔
 /// 永远等不到它。
 Future<void> _settleWrites(WidgetTester tester) async {
-  for (var i = 0; i < 20; i++) {
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
-    );
+  // 探针写在真实 zone 里连续发几笔：它们与之前遗留的写共用同一条
+  // `syncWrite` 队列，所以这一批返回就意味着队列排空了。
+  //
+  // 带上超时很重要：如果有一笔写真的卡在 fake zone，这里的 await 会永远等下去，
+  // 表现就是整个用例 10 分钟超时、而同文件后续用例全部撞 `Reentrant`。
+  // 超时让它变成一条指名道姓的失败。
+  try {
+    await tester
+        .runAsync(() async {
+          for (var i = 0; i < 8; i++) {
+            await GStorage.setting.put('test.settleProbe', i);
+          }
+          await GStorage.setting.delete('test.settleProbe');
+        })
+        .timeout(const Duration(seconds: 20));
+  } on TimeoutException {
+    fail('settle 超时：Hive 写队列没能在 20s 内排空');
   }
+  await tester.pump();
 }
 
 /// 在真实事件循环里跑一次真实 I/O：widget 测试体处于 fake-async，

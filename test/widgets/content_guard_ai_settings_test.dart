@@ -119,12 +119,25 @@ Future<void> _settleWrites(WidgetTester tester) async {
   //
   // 不能用探针写判断队列是否为空：`runAsync` 不可重入，探针本身占着那个槽，
   // 循环里就再没机会 pump，探针永远等不到前面写的续体——那是死锁，不是收敛。
-  for (var round = 0; round < 20; round++) {
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
-    );
+  // 探针写在真实 zone 里连续发几笔：它们与之前遗留的写共用同一条
+  // `syncWrite` 队列，所以这一批返回就意味着队列排空了。
+  //
+  // 带上超时很重要：如果有一笔写真的卡在 fake zone，这里的 await 会永远等下去，
+  // 表现就是整个用例 10 分钟超时、而同文件后续用例全部撞 `Reentrant`。
+  // 超时让它变成一条指名道姓的失败。
+  try {
+    await tester
+        .runAsync(() async {
+          for (var i = 0; i < 8; i++) {
+            await GStorage.setting.put('test.settleProbe', i);
+          }
+          await GStorage.setting.delete('test.settleProbe');
+        })
+        .timeout(const Duration(seconds: 20));
+  } on TimeoutException {
+    fail('settle 超时：Hive 写队列没能在 20s 内排空');
   }
+  await tester.pump();
 }
 
 /// 在真实事件循环里跑一次真实 I/O：widget 测试体处于 fake-async，直接 await
