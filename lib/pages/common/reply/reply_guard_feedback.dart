@@ -31,8 +31,11 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 /// no scope yet (NoAccount has no cookie jar, so scopeOf throws for it). Both
 /// read the same way on purpose — a caller cannot act on the difference, and a
 /// caller that ignores it gets the right behaviour for free.
-FeedbackRecorder? contentGuardFeedbackRecorder(Account account) {
-  final store = _storeOfGuard();
+FeedbackRecorder? contentGuardFeedbackRecorder(
+  Account account, {
+  KeyValueStore? injectedStore,
+}) {
+  final store = injectedStore ?? _storeOfGuard();
   if (store == null) {
     return null;
   }
@@ -45,8 +48,11 @@ FeedbackRecorder? contentGuardFeedbackRecorder(Account account) {
 
 /// Profile repository of [account], or null under the same conditions as
 /// [contentGuardFeedbackRecorder].
-ProfileRepository? contentGuardProfileRepository(Account account) {
-  final store = _storeOfGuard();
+ProfileRepository? contentGuardProfileRepository(
+  Account account, {
+  KeyValueStore? injectedStore,
+}) {
+  final store = injectedStore ?? _storeOfGuard();
   if (store == null) {
     return null;
   }
@@ -59,8 +65,11 @@ ProfileRepository? contentGuardProfileRepository(Account account) {
 
 /// Rule card repository of [account], or null under the same conditions as
 /// [contentGuardFeedbackRecorder].
-RuleCardRepository? contentGuardRuleCardRepository(Account account) {
-  final store = _storeOfGuard();
+RuleCardRepository? contentGuardRuleCardRepository(
+  Account account, {
+  KeyValueStore? injectedStore,
+}) {
+  final store = injectedStore ?? _storeOfGuard();
   if (store == null) {
     return null;
   }

@@ -6,6 +6,7 @@ import 'package:PiliPlus/services/content_guard/feedback/profile_atom.dart';
 import 'package:PiliPlus/services/content_guard/feedback/profile_repository.dart';
 import 'package:PiliPlus/services/content_guard/feedback/stance_draft.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_draft_transport.dart';
+import 'package:PiliPlus/services/content_guard/storage/key_value_store.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,7 +23,11 @@ import 'package:material_ui/material_ui.dart';
 /// * 读取发生在 initState 与每次变更之后，`build` 里不扫 box：build 由重建驱动，
 ///   在里面读会让「刚写下的值」和「正在显示的值」按帧序打架。
 class ContentGuardProfilePage extends StatefulWidget {
-  const ContentGuardProfilePage({super.key, this.draftTransport});
+  const ContentGuardProfilePage({
+    super.key,
+    this.draftTransport,
+    this.store,
+  });
 
   /// 提炼立场用的传输。[null] 时按设置现取（见
   /// [contentGuardRuleDraftTransport]）。
@@ -30,6 +35,15 @@ class ContentGuardProfilePage extends StatefulWidget {
   /// 与规则卡片页同一条注入口，理由也一样：唯一需要替换的是「发一次请求」这
   /// 一步，仓库、box 与账号 scope 都仍是页面本来就该读的真实对象。
   final RuleDraftTransport? draftTransport;
+
+  /// 画像与账本的存储。[null] 时读真实的 ContentGuard box。
+  ///
+  /// 与 [draftTransport] 同一个理由的另一半：页面要替换的只有「数据存在哪」这
+  /// 一层，而账号 scope 仍由 [Accounts.main] 解析，所以注进来的 store 得到的
+  /// 仍是同一套作用域语义。测试给内存实现即可，不必驱动真实 Hive —— 那条路要
+  /// 在 fake-async 与真实事件循环之间来回切换，而 Hive 的写是串行的，切换顺序
+  /// 一旦错位就会静默死等。
+  final KeyValueStore? store;
 
   @override
   State<ContentGuardProfilePage> createState() =>
@@ -105,10 +119,16 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
   @override
   void initState() {
     super.initState();
-    final repository = contentGuardProfileRepository(Accounts.main);
+    final repository = contentGuardProfileRepository(
+      Accounts.main,
+      injectedStore: widget.store,
+    );
     _repository = repository;
     if (repository != null) {
-      _recorder = contentGuardFeedbackRecorder(Accounts.main);
+      _recorder = contentGuardFeedbackRecorder(
+        Accounts.main,
+        injectedStore: widget.store,
+      );
       // 首帧之前没有可标脏的树，直接赋值。
       _atoms = repository.atoms(enabledOnly: false);
     }
@@ -137,7 +157,10 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
   /// 只比较 scope，不调用 `events()`：真要读另一个账号账本的动作，正是这里
   /// 要拦下的那一步。
   bool _collectorSharesScope(ProfileRepository repository) {
-    final collector = contentGuardFeedbackRecorder(Accounts.reply);
+    final collector = contentGuardFeedbackRecorder(
+      Accounts.reply,
+      injectedStore: widget.store,
+    );
     return collector != null &&
         collector.accountScopeId == repository.accountScopeId;
   }
