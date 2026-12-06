@@ -110,14 +110,12 @@ void _useTallSurface(WidgetTester tester) {
 /// hive_ce `syncWrite` 先 await 上一笔写、而上一笔的续体被冻结在 fake zone 里
 /// 的那种死等。此前这处用 `runAsync`，正是 10 分钟挂死的来源。
 Future<void> _flushShort(WidgetTester tester) async {
-  // 写是同步兑现的，但 `setState` 后的重建、对话框的退场动画和
-  // `TextEditingController` 的 dispose 仍各占一帧。少 pump 一次，拆到一半的
-  // 对话框会在下一次重建里读一个已 dispose 的控制器。
+  // 页面在 `showDialog` 返回后要等退出过渡走完才销毁对话框用过的
+  // `TextEditingController`，所以这里必须把那段真实时间（300ms）推过去；
+  // 少推一次，对话框退场到一半重建时就会读一个已销毁的控制器。
   await tester.pump();
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 300));
-  await tester.pump(const Duration(milliseconds: 300));
-  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pump(const Duration(milliseconds: 350));
+  await tester.pump(const Duration(milliseconds: 350));
 }
 
 /// 提示还有 2 秒的显示计时器，所以在断言提示之后单独收尾，别在这里走完它。

@@ -50,6 +50,20 @@ class ContentGuardProfilePage extends StatefulWidget {
       _ContentGuardProfilePageState();
 }
 
+/// 对话框默认退出过渡的时长，与 Material 的 `_kDialogExitDuration` 一致。
+const Duration _dialogExitDuration = Duration(milliseconds: 300);
+
+/// 等对话框的退场动画走完再销毁它用过的 [TextEditingController]。
+///
+/// `showDialog` 在 `Navigator.pop` 的那一刻就返回，可对话框的退出过渡还在跑：
+/// 树里仍挂着那个 `TextField`，它会在下一帧重建并读控制器。此时销毁控制器就是
+/// 「A TextEditingController was used after being disposed」——错误发生在页面已经
+/// 走远之后，堆栈指向 widget 库，看不出是谁的错。
+Future<void> _disposeDialogController(TextEditingController controller) async {
+  await Future<void>.delayed(_dialogExitDuration);
+  controller.dispose();
+}
+
 /// 作用域不一致时说的那一句。
 ///
 /// 画像与根判定读主账号，点赞/点踩/举报写的是回复账号的账本。两者 scope 不同
@@ -260,7 +274,8 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
         );
       },
     );
-    controller.dispose();
+    // 退出过渡走完再销毁，否则退场中的 TextField 会读一个已销毁的控制器。
+    await _disposeDialogController(controller);
     if (edited == null) {
       return;
     }
@@ -373,7 +388,7 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
         );
       },
     );
-    controller.dispose();
+    await _disposeDialogController(controller);
     if (added == null) {
       return;
     }
