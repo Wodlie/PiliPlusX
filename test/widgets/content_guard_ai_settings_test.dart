@@ -153,8 +153,13 @@ Future<void> _resetState(WidgetTester tester) => _real(tester, () async {
 /// 两轮 runAsync 是因为写入由对话框回调发起、完成于真实事件循环：只 flush 一次
 /// 时断言可能早于落盘。末尾的长 pump 走完 SmartDialog 提示的计时器。
 Future<void> _flushRealAsync(WidgetTester tester) async {
+  // 顺序要紧：`tap` 只是排下了对话框的 pop 与随后的异步写，先 pump 一帧让它们
+  // 真正开始，再让真实 I/O 跑完，最后 pump 把结果应用到界面上。反过来先
+  // `_settleWrites` 是空转——那一刻队列还是空的。
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
   await _settleWrites(tester);
-  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pump();
   // 把提示的显示计时器走完，再走完它的退场动画：残留的 timer 会让用例在拆树时
   // 以 "A Timer is still pending" 失败。
   await tester.pump(const Duration(seconds: 5));

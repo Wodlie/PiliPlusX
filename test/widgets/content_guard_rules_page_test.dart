@@ -94,10 +94,18 @@ Future<void> _real(WidgetTester tester, Future<void> Function() body) async {
 
 /// 让写盘跑完再把结果 pump 回界面。
 Future<void> _flushShort(WidgetTester tester) async {
-  await _settleWrites(tester);
-  // 页面在对话框 pop 之后要等退出过渡走完（300ms）才销毁控制器，这里必须把
-  // 那段真实时间推过去，否则退场中的 TextField 会读一个已销毁的控制器。
+  // 顺序要紧：`tap` 只是在 fake zone 里排下了对话框的 pop 与随后的异步写，
+  // 先 pump 一帧让它们真正开始，再让真实 I/O 跑完（`_settleWrites`），最后
+  // 再 pump 把 `_reload()` 的 setState 应用到界面上。
+  //
+  // 先 `_settleWrites` 再 pump 是错的：那一刻回调还没运行，队列本来就是空的，
+  // 等到的只是空转；而写真正发生后却没人推 fake zone，界面于是停在旧数据上。
+  await tester.pump();
+  // 页面在对话框 pop 之后要等退出过渡走完（300ms）才销毁控制器，所以这段真实
+  // 时间必须推过去，否则退场中的 TextField 会读一个已销毁的控制器。
   await tester.pump(const Duration(milliseconds: 350));
+  await _settleWrites(tester);
+  await tester.pump();
   await tester.pump(const Duration(milliseconds: 350));
 }
 
