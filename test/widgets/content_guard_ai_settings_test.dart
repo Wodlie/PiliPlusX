@@ -98,9 +98,17 @@ void _useTallSurface(WidgetTester tester) {
 /// 永远等不到它——整个用例挂死到 dart_test 的 10 分钟上限，随后同一文件里每个用例
 /// 都撞上 `Reentrant call to runAsync() denied`。
 Future<void> _settleWrites(WidgetTester tester) async {
-  for (var i = 0; i < 2; i++) {
+  // 这个文件必须用真实 Hive：被测的是设置对话框，它的读与写都走 `Pref` /
+  // `GStorage.setting`，没有注入口可换（`ContentGuardProfilePage.store` 只覆盖
+  // 画像页那一层）。
+  //
+  // `hive_ce` 的写是串行的：`ReadWriteSync.syncWrite` 会先 await 上一笔写的
+  // completer。点击回调发起的写落在本用例的 fake-async zone，续体只有 `pump()`
+  // 能推进；而 `runAsync` 不 pump。所以要交替「真实时间片 → pump」，并且要跑够
+  // 轮数：轮数不足会留下半笔写，下一笔就永远等不到它。
+  for (var i = 0; i < 4; i++) {
     await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
     );
     await tester.pump();
   }

@@ -110,8 +110,12 @@ void _useTallSurface(WidgetTester tester) {
 /// hive_ce `syncWrite` 先 await 上一笔写、而上一笔的续体被冻结在 fake zone 里
 /// 的那种死等。此前这处用 `runAsync`，正是 10 分钟挂死的来源。
 Future<void> _flushShort(WidgetTester tester) async {
+  // 写是同步兑现的，但 `setState` 后的重建、对话框的退场动画和
+  // `TextEditingController` 的 dispose 仍各占一帧。少 pump 一次，拆到一半的
+  // 对话框会在下一次重建里读一个已 dispose 的控制器。
   await tester.pump();
-  // 对话框的退场动画走完，否则「对话框已关」的断言会撞上还在树上的旧面板。
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pump(const Duration(milliseconds: 300));
 }
@@ -125,8 +129,12 @@ Future<void> _flushRealAsync(WidgetTester tester) async {
 }
 
 Future<void> _settleTimers(WidgetTester tester) async {
+  // 先让最后那帧的重建落地，再拆树：直接换成一个 SizedBox 会让还在构建中的
+  // 子树带着已 dispose 的控制器被拆除（`_FocusInheritedScope` 那类断言）。
+  await tester.pump();
   await tester.pumpWidget(const SizedBox.shrink());
   await tester.pump(const Duration(seconds: 5));
+  await tester.pump();
 }
 
 /// 直接写仓库，跟 2B 的产物同一条路径（页面之后再从 store 读回来）。
