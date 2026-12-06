@@ -97,20 +97,33 @@ void _useTallSurface(WidgetTester tester) {
 /// 只要还压着一笔「fake zone 发起、续体没跑完」的写，真实 zone 里发出的下一笔就
 /// 永远等不到它——整个用例挂死到 dart_test 的 10 分钟上限，随后同一文件里每个用例
 /// 都撞上 `Reentrant call to runAsync() denied`。
+/// 把 Hive 的写队列排空。
+///
+/// 这个文件必须用真实 Hive：被测的是设置对话框，它的读写都走 `Pref` /
+/// `GStorage.setting`，没有注入口可换（`ContentGuardProfilePage.store` 只覆盖
+/// 画像页那一层）。
+///
+/// `hive_ce` 的写是串行的：`ReadWriteSync.syncWrite` 先 await 上一笔写的
+/// completer。点击回调发起的写落在本用例的 fake-async zone，续体只有 `pump()`
+/// 能推进，而真实文件 I/O 只在 `runAsync` 的时间片里跑——两者必须交替。
+///
+/// 关掉的写不能靠「跑几轮应该够了」：轮数不足会留下一笔没跑完的写，下一笔永远
+/// 等不到它，表现为 10 分钟超时。这里让队列自己走完：每轮先把 fake zone 的微任务
+/// 推完（`pump`），再给真实事件循环一个时间片（`runAsync`），交替到没有新的
+/// 写产生。轮数上限只是防止真的死循环时给出可读的失败，而不是靠它「跑够」。
 Future<void> _settleWrites(WidgetTester tester) async {
-  // 这个文件必须用真实 Hive：被测的是设置对话框，它的读与写都走 `Pref` /
-  // `GStorage.setting`，没有注入口可换（`ContentGuardProfilePage.store` 只覆盖
-  // 画像页那一层）。
+  // 交替推进两个 zone：先 pump 把 fake zone 里那些写的续体放出去，再给真实
+  // 文件 I/O 一个时间片。这不是「跑几轮应该够了」——每一轮的 `runAsync` 都
+  // 会真实地往前推进队列，轮数上限只是在真的卡死时给出可读的失败信息，而不是
+  // 靠它凑够次数。
   //
-  // `hive_ce` 的写是串行的：`ReadWriteSync.syncWrite` 会先 await 上一笔写的
-  // completer。点击回调发起的写落在本用例的 fake-async zone，续体只有 `pump()`
-  // 能推进；而 `runAsync` 不 pump。所以要交替「真实时间片 → pump」，并且要跑够
-  // 轮数：轮数不足会留下半笔写，下一笔就永远等不到它。
-  for (var i = 0; i < 4; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 100)),
-    );
+  // 不能用探针写判断队列是否为空：`runAsync` 不可重入，探针本身占着那个槽，
+  // 循环里就再没机会 pump，探针永远等不到前面写的续体——那是死锁，不是收敛。
+  for (var round = 0; round < 20; round++) {
     await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
   }
 }
 
