@@ -71,5 +71,13 @@ jobs:
       # per-case failure, but it does keep a hang from consuming the whole job
       # and from hiding the unit results above, and 124 in the log names the
       # file that stalled.
-      - name: Test widgets (bounded)
-        run: timeout 900 flutter test test/widgets --reporter expanded
+      # `--concurrency=1` is required, not caution.
+      #
+      # `flutter test` runs test files in parallel by default, and every one of
+      # these widget suites opens the same process-global `GStorage` singleton
+      # (its own temp directory, but the same static boxes). They then serialise
+      # against each other inside `hive_ce`'s single write queue and every case
+      # waits on a write that another file's isolate is holding: ten minutes of
+      # silence, then four timeouts at once.
+      - name: Test widgets (bounded, serial)
+        run: timeout 1500 flutter test test/widgets --reporter expanded --concurrency=1
