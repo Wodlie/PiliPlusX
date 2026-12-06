@@ -80,6 +80,7 @@ final class ProfileAtom {
     required this.lastSeenMs,
     int hits = 1,
     this.enabled = true,
+    this.isManual = false,
   }) : id = _requireId(id),
        text = _requireText(text),
        hits = _requireHits(hits);
@@ -134,6 +135,14 @@ final class ProfileAtom {
   /// Whether it currently contributes to the repository's stance summary.
   final bool enabled;
 
+  /// Whether this sentence was written by hand through the profile page.
+  ///
+  /// Manual is an origin marker, not a [sourceKind]: the page keeps the weakest
+  /// kind because a hand-written sentence has no feedback event behind it, while
+  /// a manual entry is still the reader's own explicit stance and must not rank
+  /// below an indirect signal. Old rows without the field decode as `false`.
+  final bool isManual;
+
   /// The single spelling of a stored sentence.
   ///
   /// Whitespace runs collapse to one space and the result is trimmed, so two
@@ -157,7 +166,9 @@ final class ProfileAtom {
   ///
   /// Base strength is `sourceKind.weight * strengthOf(hits)` — direction is not
   /// folded into it — and it decays with a half-life of [halfLifeDays] measured
-  /// from [lastSeenMs].
+  /// from [lastSeenMs]. A [isManual] atom uses at least `report`'s weight: it is
+  /// the reader's own explicit sentence, and a weak kind kept only as provenance
+  /// must not push it to the bottom of the summary or the eviction order.
   ///
   /// An age before [lastSeenMs] (a clock that went backwards, a replayed
   /// snapshot) is clamped to zero: decay must never exceed 1, or a rollback
@@ -171,8 +182,10 @@ final class ProfileAtom {
         'must be positive',
       );
     }
-    final double strength =
-        sourceKind.weight.toDouble() * _strengthOfHits(hits);
+    final int baseWeight = isManual
+        ? max(sourceKind.weight, FeedbackKind.report.weight)
+        : sourceKind.weight;
+    final double strength = baseWeight.toDouble() * _strengthOfHits(hits);
     final int elapsedMs = nowMs - lastSeenMs;
     final double ageDays = elapsedMs <= 0
         ? 0.0
@@ -194,6 +207,7 @@ final class ProfileAtom {
     'lastSeenMs': lastSeenMs,
     'hits': hits,
     'enabled': enabled,
+    'isManual': isManual,
   };
 
   /// Decodes a stored value, or an already decoded JSON value.
@@ -237,6 +251,7 @@ final class ProfileAtom {
     final rawLastSeen = map['lastSeenMs'];
     final rawHits = map['hits'];
     final rawEnabled = map['enabled'];
+    final rawManual = map['isManual'];
     if (rawId is! String ||
         rawText is! String ||
         rawPolarity is! String ||
@@ -244,7 +259,8 @@ final class ProfileAtom {
         rawCreatedAt is! int ||
         rawLastSeen is! int ||
         rawHits is! int ||
-        rawEnabled is! bool) {
+        rawEnabled is! bool ||
+        (rawManual != null && rawManual is! bool)) {
       return null;
     }
     final polarity = ProfilePolarity.byWireName(rawPolarity);
@@ -262,6 +278,7 @@ final class ProfileAtom {
         lastSeenMs: rawLastSeen,
         hits: rawHits,
         enabled: rawEnabled,
+        isManual: rawManual is bool ? rawManual : false,
       );
     } on ArgumentError {
       // A stored row that breaks this class's invariants is corrupt data, not
@@ -280,7 +297,7 @@ final class ProfileAtom {
   String toString() =>
       'ProfileAtom(id: $id, polarity: ${polarity.wireName}, '
       'sourceKind: ${sourceKind.name}, hits: $hits, enabled: $enabled, '
-      'hasText: ${text.isNotEmpty})';
+      'manual: $isManual, hasText: ${text.isNotEmpty})';
 
   @override
   bool operator ==(Object other) =>
@@ -293,7 +310,8 @@ final class ProfileAtom {
           createdAtMs == other.createdAtMs &&
           lastSeenMs == other.lastSeenMs &&
           hits == other.hits &&
-          enabled == other.enabled;
+          enabled == other.enabled &&
+          isManual == other.isManual;
 
   @override
   int get hashCode => Object.hash(
@@ -305,6 +323,7 @@ final class ProfileAtom {
     lastSeenMs,
     hits,
     enabled,
+    isManual,
   );
 
   /// `min(1 + (hits - 1) * step, max)`: repetition strengthens, up to a cap.

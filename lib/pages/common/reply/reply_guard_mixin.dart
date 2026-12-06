@@ -661,20 +661,30 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
         ),
       );
     }
-    if (results.isEmpty || isClosed || generation != guard.generation) return;
-    // NOTE: `apply` re-registers the whole list through `guardInputOf`, which
-    // now returns a fresh version (the local blacklist moved the facts), so a
-    // refused verdict stays pending instead of being relabelled. That is the
-    // mechanism the accept path relies on to re-judge the author's other rows.
-    final report = guard.apply(results);
-    if (report.applied > 0) {
-      _refreshSuggestionCards();
-      loadingState.refresh();
+    if (isClosed || generation != guard.generation) return;
+    if (results.isNotEmpty) {
+      // NOTE: `apply` re-registers the whole list through `guardInputOf`, which
+      // now returns a fresh version (the local blacklist moved the facts), so a
+      // refused verdict stays pending instead of being relabelled. That is the
+      // mechanism the accept path relies on to re-judge the author's other rows.
+      final report = guard.apply(results);
+      if (report.applied > 0) {
+        _refreshSuggestionCards();
+        loadingState.refresh();
+      }
     }
-    // AI judging starts only here, after the static results have landed: a batch
+    // AI judging starts only here, after any static results have landed: a batch
     // built from rows the static pass has not decided yet would judge a list
     // state that does not exist, and its verdicts would be refused anyway.
-    unawaited(_scheduleAiVerdicts());
+    // Scheduling with no new static result is allowed while the last batch did
+    // not fail: the per-row marks still dedupe, and an explicit re-evaluation
+    // must be able to pick up rows whose marks an interrupted batch released.
+    // After a failure the empty pass stays closed so the queue cannot be
+    // re-entered by an otherwise idle refresh (that is the "no retry loop"
+    // rule); a fresh static result still schedules normally.
+    if (results.isNotEmpty || (!_aiBatchFailed && aiGuardEnabled)) {
+      unawaited(_scheduleAiVerdicts());
+    }
   }
 
   /// Starts AI judging for the rows of this list.
@@ -719,7 +729,9 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
       do {
         _aiQueueWake = false;
         while (!isClosed && await _sendNextAiBatch()) {}
-      } while (_aiQueueWake && !isClosed);
+        // A schedule that raced the failure may have set the wake flag; a
+        // failed batch still ends this pass, never loops back into the endpoint.
+      } while (_aiQueueWake && !isClosed && !_aiBatchFailed);
     } finally {
       _aiQueueRunning = false;
     }
@@ -811,12 +823,17 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     final token = Object();
     _aiBatchToken = token;
     // Stamped BEFORE the request, so a row is never planned twice while the
-    // batch carrying it is still on the wire.
+    // batch carrying it is still on the wire. The marks are also kept beside
+    // the unanswered set: a released mark must be the one this batch stamped,
+    // never a newer mark another schedule has since written.
+    final scheduledMarks = <String, String>{};
     for (final key in plan.keyOfRow.values) {
       final version = versions[key];
       if (version != null) {
         // The read side of this map is the row loop above.
-        _guardAiScheduledVersions[key] = generation.toString() + '|' + version;
+        final mark = generation.toString() + '|' + version;
+        _guardAiScheduledVersions[key] = mark;
+        scheduledMarks[key] = mark;
       }
     }
     _aiRowsSent += plan.rows.length;
@@ -834,23 +851,32 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     final done = Completer<void>();
     _aiBatchDone = done;
     _aiBatchFailed = false;
+    // The rows this batch has not answered for yet. A verdict removes its own
+    // key as it arrives; anything left when the stream ends was never judged.
+    final unanswered = <String>{...plan.keyOfRow.values};
+    // Re-read on every emit: the list may have been recycled between the
+    // schedule and this chunk.
+    bool isActive() =>
+        !isClosed &&
+        identical(contentGuardLease, lease) &&
+        guard.generation == generation &&
+        Pref.contentGuardEnabled &&
+        Pref.contentGuardAiEnabled;
     StreamSubscription<AiCallResult>? subscription;
     subscription = operator
         .streamVerdicts(
           request,
           expectedRowIds: plan.keyOfRow.keys.toSet(),
-          // Re-read on every emit: the list may have been recycled between the
-          // schedule and this chunk.
-          isActive: () =>
-              !isClosed &&
-              identical(contentGuardLease, lease) &&
-              guard.generation == generation &&
-              Pref.contentGuardEnabled &&
-              Pref.contentGuardAiEnabled,
+          isActive: isActive,
         )
         .listen(
           (item) {
-            if (item is AiCallFailure) _aiBatchFailed = true;
+            if (item is AiCallFailure) {
+              _aiBatchFailed = true;
+            } else if (item case AiCallVerdict(:final verdict)) {
+              final key = plan.keyOfRow[verdict.rowId];
+              if (key != null) unanswered.remove(key);
+            }
             // Serialized: a verdict is applied before the next one is read, so a
             // late result for the same row cannot overwrite an earlier one.
             //
@@ -871,8 +897,26 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
                 )
                 .catchError((Object _) {});
           },
-          onError: (Object _) => _finishAiBatch(subscription, done),
-          onDone: () => _finishAiBatch(subscription, done),
+          onError: (Object _) {
+            // An error channel is a failed batch even when no failure item made
+            // it through: the queue below must not send another batch in this
+            // pass.
+            _aiBatchFailed = true;
+            _releaseUnansweredAiMarks(unanswered, scheduledMarks);
+            _finishAiBatch(subscription, done);
+          },
+          onDone: () {
+            // Two endings must not keep the marks of rows they never judged:
+            // the stream closed because `isActive()` turned false (the AI
+            // switch was turned off mid-batch), or a failure item ended the
+            // batch. A normal completion while still active keeps them, which
+            // is what makes an append of the same revision skip already
+            // planned rows.
+            if (_aiBatchFailed || !isActive()) {
+              _releaseUnansweredAiMarks(unanswered, scheduledMarks);
+            }
+            _finishAiBatch(subscription, done);
+          },
         );
     // A listen() that settled synchronously has already cleared the completer:
     // keeping its dead subscription would leave the cancel path cancelling a
@@ -882,9 +926,10 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     // Waiting for the stream is not enough: the last verdict may still be
     // sitting on the apply chain, and the next plan must see the row it writes.
     await _aiSerialChain;
-    // A failed batch ends the queue for this revision: the rows it never
-    // answered for keep their "already scheduled" marks, so no re-plan can pick
-    // them up - which is what keeps a broken endpoint from being asked twice.
+    // A failed batch ends this queue for the revision. The stream callback
+    // released the marks of the rows it never answered for, so a later explicit
+    // schedule may re-judge them; no retry loop here, which is what keeps a
+    // broken endpoint from being asked again and again in one pass.
     if (_aiBatchFailed) return false;
     // The batch may have ended because the list moved under it: a replacement, an
     // account switch, the AI switch closing or the page closing all cancel it and
@@ -924,15 +969,32 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     }
   }
 
+  /// Releases the "already scheduled" marks of rows a batch never answered for.
+  ///
+  /// Only the exact mark this batch stamped is removed: a newer schedule may
+  /// have written a fresh mark for the same key, and removing that one would
+  /// make the row plannable twice in one revision.
+  void _releaseUnansweredAiMarks(
+    Set<String> unanswered,
+    Map<String, String> scheduledMarks,
+  ) {
+    for (final key in unanswered) {
+      final mark = scheduledMarks[key];
+      if (mark != null && _guardAiScheduledVersions[key] == mark) {
+        _guardAiScheduledVersions.remove(key);
+      }
+    }
+  }
+
   /// Ends this batch's turn: forgets the subscription and releases the queue.
   ///
   /// The token is NOT cleared here: a result already queued on the serial chain
   /// still belongs to this batch and must be allowed to land.
   ///
-  /// Both `onDone` and `onError` land here. A failed batch is not retried: the
-  /// rows it never answered for keep their "already scheduled" marks, so they
-  /// are not re-planned in this revision - they stay pending until the next
-  /// schedule, which is what keeps a broken endpoint from looping.
+  /// Both `onDone` and `onError` land here. A failed batch is not retried by
+  /// this queue: it ends the pass. The rows it never answered for already had
+  /// their marks released by the callback, so the next explicit schedule can
+  /// re-judge them instead of being suppressed for the whole generation.
   void _finishAiBatch(
     StreamSubscription<AiCallResult>? subscription,
     Completer<void> done,
@@ -1208,6 +1270,20 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
         final store = GStorage.contentGuard;
         final bound = _boundAccount;
         if (store != null && bound != null) {
+          // The comment the card was drawn for, resolved from the list this
+          // action was validated against. Without it the stored block event has
+          // no target text, and `selectStanceEvidence` drops every textless
+          // event, so an accepted suggestion could never teach the profile.
+          String? commentText;
+          final rows = clickGuard.rows;
+          if (rows != null) {
+            for (final row in rows) {
+              if (row.id.toString() == resolved.contentId) {
+                commentText = row.content.message;
+                break;
+              }
+            }
+          }
           unawaited(
             ReplyFeedbackSink(
               recorder: FeedbackRecorder(
@@ -1215,7 +1291,10 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
                 account: bound,
               ),
               scope: bound,
-            ).onAuthorBlocked(authorId: anchor.authorUid),
+            ).onAuthorBlocked(
+              authorId: anchor.authorUid,
+              commentText: commentText,
+            ),
           );
         }
         // The local blacklist is now a filter input for this author's rows, so

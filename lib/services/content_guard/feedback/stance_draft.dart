@@ -121,12 +121,26 @@ final class StanceDraftResult {
   const StanceDraftResult({
     required this.candidates,
     required this.rejectedCount,
+    this.parseFailed = false,
   });
 
-  /// Nothing decoded: the only value a garbage answer can produce.
+  /// A well-formed answer that contributed nothing: an empty array or a valid
+  /// wrapper with no candidates.
   static const StanceDraftResult empty = StanceDraftResult(
     candidates: <StanceDraftCandidate>[],
     rejectedCount: 0,
+  );
+
+  /// The answer was not a JSON array/object at all, even after stripping an
+  /// outer Markdown fence.
+  ///
+  /// Distinct from [empty] on purpose: one means "the model had nothing to
+  /// propose", the other "the model did not answer in the shape this decoder
+  /// can read". The UI must keep the retry button for the second.
+  static const StanceDraftResult parseFailure = StanceDraftResult(
+    candidates: <StanceDraftCandidate>[],
+    rejectedCount: 0,
+    parseFailed: true,
   );
 
   /// Most candidates one answer may contribute.
@@ -153,10 +167,18 @@ final class StanceDraftResult {
   /// mistake where the model did nothing wrong.
   final int rejectedCount;
 
+  /// Whether the whole answer failed to parse as JSON.
+  ///
+  /// Never true for a valid top-level array/object, even an empty one: this
+  /// separates "no candidates" from "not the agreed wire format".
+  final bool parseFailed;
+
   /// Decodes [raw], never throwing and never inventing a candidate.
   ///
   /// Accepts either a bare JSON array or a wrapped {"candidates": [...]}, because
-  /// models habitually wrap an array they were asked for.
+  /// models habitually wrap an array they were asked for. A single outer
+  /// Markdown JSON fence (```` ```json ... ``` ````) is stripped first, because
+  /// models habitually add one too; prose or a partial fence is not guessed at.
   ///
   /// Unknown keys are **ignored**: a model explaining itself in an extra field
   /// must not cost the answer its good candidates. The keys that *are* read are
@@ -182,17 +204,20 @@ final class StanceDraftResult {
   }) {
     Object? decoded;
     try {
-      decoded = jsonDecode(raw);
+      decoded = jsonDecode(_stripOuterJsonFence(raw));
     } on Object {
-      // Not JSON at all: an empty string, prose, a markdown fence, a truncated
-      // stream. Catching Object rather than FormatException also covers a
-      // decoder that ran out of stack on deeply nested input.
-      return empty;
+      // Not JSON at all: an empty string, prose, a truncated stream. Catching
+      // Object rather than FormatException also covers a decoder that ran out of
+      // stack on deeply nested input.
+      return parseFailure;
     }
 
     final List<Object?>? items = _candidateList(decoded);
     if (items == null) {
-      return empty;
+      // Valid JSON, but not the agreed top-level shape: a scalar, an array of
+      // the wrong kind, or an object without a candidate list. The UI has to
+      // say the format could not be read rather than "no new stance".
+      return parseFailure;
     }
 
     // The input, not the answer, decides which kinds exist and at which index.
@@ -234,6 +259,33 @@ final class StanceDraftResult {
       candidates: List<StanceDraftCandidate>.unmodifiable(kept),
       rejectedCount: rejected,
     );
+  }
+
+  /// Removes one outer Markdown JSON fence, or returns the input unchanged.
+  ///
+  /// Only a fence that wraps the *whole* answer is removed: the opening line is
+  /// a fence plus an optional language token, and the closing fence is the last
+  /// non-blank line. Anything else (prose before the fence, a trailing
+  /// explanation, a fence inside a JSON string) is left untouched so a hostile
+  /// answer cannot be made parseable by trimming it into shape.
+  static String _stripOuterJsonFence(String raw) {
+    final trimmed = raw.trim();
+    if (!trimmed.startsWith('```')) {
+      return trimmed;
+    }
+    final lines = trimmed.split('\n');
+    final opener = lines.first.trim();
+    if (!RegExp(r'^```\s*[A-Za-z0-9_-]*\s*$').hasMatch(opener)) {
+      return trimmed;
+    }
+    var last = lines.length - 1;
+    while (last > 0 && lines[last].trim().isEmpty) {
+      last--;
+    }
+    if (last <= 0 || lines[last].trim() != '```') {
+      return trimmed;
+    }
+    return lines.sublist(1, last).join('\n').trim();
   }
 
   /// Reads the entry list out of either accepted top-level shape, or null.
@@ -342,15 +394,17 @@ final class StanceDraftResult {
       identical(this, other) ||
       other is StanceDraftResult &&
           rejectedCount == other.rejectedCount &&
+          parseFailed == other.parseFailed &&
           _sameCandidates(candidates, other.candidates);
 
   @override
-  int get hashCode => Object.hash(rejectedCount, candidates.length);
+  int get hashCode =>
+      Object.hash(rejectedCount, candidates.length, parseFailed);
 
   @override
   String toString() =>
       'StanceDraftResult(${candidates.length} candidates, '
-      '$rejectedCount rejected)';
+      '$rejectedCount rejected, parseFailed: $parseFailed)';
 }
 
 /// The prompt half of the slice: pure string construction, no request.

@@ -131,6 +131,10 @@ final class ProfileRepository {
   /// flip branch the stored kind is overwritten outright, because a change of
   /// mind replaces the evidence rather than adding to it.
   ///
+  /// [isManual] marks a sentence the reader typed in the profile page. It is
+  /// sticky across repeats and polarity flips, and it raises the atom's ranking
+  /// floor to at least `report` weight (see [ProfileAtom.effectiveWeight]).
+  ///
   /// Returns the atom as written.
   ///
   /// Capacity is enforced right after the write and evicts purely by
@@ -144,6 +148,7 @@ final class ProfileRepository {
     required String text,
     required ProfilePolarity polarity,
     required FeedbackKind sourceKind,
+    bool isManual = false,
   }) async {
     final String canonical = normalize(text);
     if (canonical.isEmpty) {
@@ -160,6 +165,7 @@ final class ProfileRepository {
         sourceKind: sourceKind,
         createdAtMs: nowMs,
         lastSeenMs: nowMs,
+        isManual: isManual,
       );
     } else if (existing.polarity == polarity) {
       atom = ProfileAtom(
@@ -171,6 +177,10 @@ final class ProfileRepository {
         lastSeenMs: nowMs,
         hits: existing.hits + 1,
         enabled: true,
+        // Manual is sticky: once the reader wrote this sentence by hand, later
+        // feedback about the same text is evidence for it, not a reason to
+        // demote it back to an indirect signal.
+        isManual: existing.isManual || isManual,
       );
     } else {
       atom = ProfileAtom(
@@ -180,6 +190,7 @@ final class ProfileRepository {
         sourceKind: sourceKind,
         createdAtMs: existing.createdAtMs,
         lastSeenMs: nowMs,
+        isManual: existing.isManual || isManual,
       );
     }
     await _write(atom);
@@ -223,6 +234,7 @@ final class ProfileRepository {
         lastSeenMs: target.lastSeenMs,
         hits: target.hits,
         enabled: target.enabled,
+        isManual: target.isManual,
       ),
     );
     return true;
@@ -249,6 +261,7 @@ final class ProfileRepository {
         lastSeenMs: existing.lastSeenMs,
         hits: existing.hits,
         enabled: enabled,
+        isManual: existing.isManual,
       ),
     );
     return true;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:PiliPlus/common/widgets/text_more/rich_text_more.dart'
@@ -34,8 +35,9 @@ ReplyPresentation _presentation({
   explanation: explanation,
 );
 
-Widget _wrap(Widget child) =>
-    MaterialApp(home: Scaffold(body: Center(child: child)));
+Widget _wrap(Widget child) => MaterialApp(
+  home: Scaffold(body: Center(child: child)),
+);
 
 ReplyPresentation _deemphasizedRow({required bool deemphasized}) =>
     ReplyPresentation(
@@ -85,11 +87,20 @@ void main() {
     await GStorage.init();
   });
 
-  tearDownAll(() async {
-    await GStorage.close();
-    if (tempDir.existsSync()) {
-      await tempDir.delete(recursive: true);
-    }
+  tearDownAll(() {
+    // A widget test's Hive writes run in its fake-async zone; the close future
+    // inherits that zone and can never resume here, which is the permanent
+    // hang this file used to end on. Start the close, let it finish in the
+    // background, and delete the temporary box directory only after it has.
+    unawaited(
+      GStorage.close()
+          .then((_) async {
+            if (tempDir.existsSync()) {
+              await tempDir.delete(recursive: true);
+            }
+          })
+          .catchError((Object _) {}),
+    );
   });
 
   group('ReplyItemGrpc – AI de-emphasis is a colour, nothing else', () {
@@ -137,35 +148,38 @@ void main() {
       expect(quiet.fontSize, 14.0);
     });
 
-    testWidgets('deemphasized row still shows its text and stays long-pressable', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        _wrap(
-          ReplyItemGrpc(
-            replyItem: _reply('a plain comment body'),
-            replyLevel: 0,
-            contentGuardPresentation: _deemphasizedRow(deemphasized: true),
+    testWidgets(
+      'deemphasized row still shows its text and stays long-pressable',
+      (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          _wrap(
+            ReplyItemGrpc(
+              replyItem: _reply('a plain comment body'),
+              replyLevel: 0,
+              contentGuardPresentation: _deemphasizedRow(deemphasized: true),
+            ),
           ),
-        ),
-      );
-      await tester.pump();
+        );
+        await tester.pump();
 
-      // The text is still rendered in full: de-emphasis is not a placeholder.
-      expect(_bodyText(tester), contains('a plain comment body'));
-      expect(find.byType(ContentGuardReplyBanner), findsNothing);
-      expect(find.text('长按查看'), findsNothing);
+        // The text is still rendered in full: de-emphasis is not a placeholder.
+        expect(_bodyText(tester), contains('a plain comment body'));
+        expect(find.byType(ContentGuardReplyBanner), findsNothing);
+        expect(find.text('长按查看'), findsNothing);
 
-      // The row's gesture surface is unchanged: it is still wrapped in the same
-      // InkWell, carrying the long-press that opens the action panel — the
-      // de-emphasis does not replace, wrap or remove it.
-      final Finder inkWell = find
-          .ancestor(of: find.byType(TextMore), matching: find.byType(InkWell))
-          .first;
-      final InkWell surface = tester.widget<InkWell>(inkWell);
-      expect(surface.onLongPress, isNotNull);
-      expect(surface.onTap, isNotNull);
-    });
+        // The row's gesture surface is unchanged: it is still wrapped in the same
+        // InkWell, carrying the long-press that opens the action panel — the
+        // de-emphasis does not replace, wrap or remove it.
+        final Finder inkWell = find
+            .ancestor(of: find.byType(TextMore), matching: find.byType(InkWell))
+            .first;
+        final InkWell surface = tester.widget<InkWell>(inkWell);
+        expect(surface.onLongPress, isNotNull);
+        expect(surface.onTap, isNotNull);
+      },
+    );
   });
 
   group('ContentGuardReplyBanner', () {

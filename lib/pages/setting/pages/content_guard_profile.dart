@@ -285,8 +285,9 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
 
   /// 手动添加一条立场。
   ///
-  /// 来源强度固定为 [FeedbackKind.like]：手动写下的句子没有任何反馈事件支撑，
-  /// 给它一个更强的来源等于让画像把它排在真实信号前面。同文同向不是错误——
+  /// [FeedbackKind.like] 只是没有反馈事件时的来源记录；真正的「手动」由
+  /// [ProfileAtom.isManual] 标记，权重与淘汰排序另按这个标记抬高，所以负向
+  /// 手动立场既不会显示成「点赞」，也不会在满额时先被丢掉。同文同向不是错误——
   /// 仓库按文本去重，第二次只会 `hits+1`——所以这里既不弹二次确认也不拦。
   Future<void> _openAdd() async {
     final repository = _repository;
@@ -384,6 +385,7 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
       text: text,
       polarity: chosen,
       sourceKind: FeedbackKind.like,
+      isManual: true,
     );
     _reload();
   }
@@ -453,6 +455,11 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
                   setLocal(() {
                     generating = true;
                     errorText = null;
+                    // A retry after a failed decode must not leave the previous
+                    // (possibly empty) draft on screen while the new request is
+                    // in flight.
+                    result = null;
+                    picked.clear();
                   });
                   try {
                     // 提示词、回答与候选都不进日志：三者都含用户的评论内容。
@@ -479,6 +486,10 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
                       generating = false;
                       retryable = true;
                       result = decoded;
+                      // A parse failure is not "the model found nothing": say
+                      // what happened and keep the retry button, because a
+                      // second answer may well be well-formed.
+                      errorText = decoded.parseFailed ? '模型返回格式无法解析' : null;
                       // 默认全选：候选是就着这批反馈生成的，逐条取消比逐条勾选
                       // 更接近「这些都是我要的，除了这一条」。
                       picked
@@ -523,17 +534,20 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
                 // 外层变量被两个闭包共用，dart 不会对它们做非空提升；先拷成
                 // final 局部量，下面才拿得到非空类型。
                 final draft = result;
+                final bool formatFailed = draft?.parseFailed == true;
                 final String? message = errorText;
                 final theme = Theme.of(ctx);
                 return AlertDialog(
                   constraints: Style.dialogFixedConstraints,
-                  title: Text(draft == null ? '从反馈提炼立场' : '候选立场'),
+                  title: Text(
+                    draft == null || formatFailed ? '从反馈提炼立场' : '候选立场',
+                  ),
                   content: SingleChildScrollView(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (draft == null) ...[
+                        if (draft == null || formatFailed) ...[
                           if (generating) const Text('正在把这些反馈归纳成一句话的立场…'),
                           if (message != null) ...[
                             if (generating) const SizedBox(height: 8),
@@ -587,7 +601,7 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
                       ],
                     ),
                   ),
-                  actions: draft == null
+                  actions: draft == null || formatFailed
                       ? [
                           TextButton(
                             onPressed: generating
@@ -602,7 +616,7 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
                           ),
                           // 不可重试的错误不给「重试」：同一个请求带着同一份设置
                           // 必然同样失败，摆一个必然失败的按钮只会让用户以为是自己
-                          // 没点对。
+                          // 没点对。解析失败则一定可重试：换一份回答可能就合法了。
                           if (message != null && retryable)
                             TextButton(
                               key: const Key('contentGuardProfileDistillRetry'),
@@ -676,8 +690,10 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
   /// 方向与强度分开写：两者本来就是两条轴，「举报过」不等于「更不想要」。
   String _describe(ProfileAtom atom) {
     final String hits = atom.hits > 1 ? ' ×${atom.hits} 次' : '';
-    return '${_polarityLabel(atom.polarity)} · '
-        '${_sourceKindLabel(atom.sourceKind)}$hits';
+    final String source = atom.isManual
+        ? '手动添加'
+        : _sourceKindLabel(atom.sourceKind);
+    return '${_polarityLabel(atom.polarity)} · $source$hits';
   }
 
   Widget _buildAtomRow(ThemeData theme, ProfileAtom atom) {

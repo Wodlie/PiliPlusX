@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:PiliPlus/common/widgets/image/blocked_image_placeholder.dart';
@@ -29,11 +30,19 @@ void main() {
     Pref.imageBlockThreshold = 0;
   });
 
-  tearDownAll(() async {
-    await GStorage.close();
-    if (tempDir.existsSync()) {
-      await tempDir.delete(recursive: true);
-    }
+  tearDownAll(() {
+    // A widget test's Hive writes run in its fake-async zone; awaiting the
+    // close future from that zone never resumes. Start it, let it finish in the
+    // background, and remove the temporary box directory only afterwards.
+    unawaited(
+      GStorage.close()
+          .then((_) async {
+            if (tempDir.existsSync()) {
+              await tempDir.delete(recursive: true);
+            }
+          })
+          .catchError((Object _) {}),
+    );
   });
 
   Widget _buildImageGridView(List<ImageModel> picArr) {

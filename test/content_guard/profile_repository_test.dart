@@ -166,14 +166,16 @@ void main() {
       }
     });
 
-    test('profile_atom.dart imports only dart:math, dart:convert, feedback',
-        () {
-      expect(_importsOf(atomPath), <String>[
-        "import 'dart:convert';",
-        "import 'dart:math';",
-        "import 'package:PiliPlus/services/content_guard/feedback/feedback_event.dart';",
-      ]);
-    });
+    test(
+      'profile_atom.dart imports only dart:math, dart:convert, feedback',
+      () {
+        expect(_importsOf(atomPath), <String>[
+          "import 'dart:convert';",
+          "import 'dart:math';",
+          "import 'package:PiliPlus/services/content_guard/feedback/feedback_event.dart';",
+        ]);
+      },
+    );
 
     test('profile_repository.dart imports only pure-Dart dependencies', () {
       final imports = _importsOf(repoPath);
@@ -336,6 +338,41 @@ void main() {
       expect(listed.single.text, '纯表情回复');
     });
 
+    test('manual_origin_is_sticky_and_survives_edits', () async {
+      final clock = _MutableClock(_t0);
+      final repo = _repo(_CountingStore(), nowMs: clock.call);
+      final first = await repo.add(
+        text: '不想看剧透',
+        polarity: ProfilePolarity.against,
+        sourceKind: FeedbackKind.like,
+        isManual: true,
+      );
+      expect(first.isManual, isTrue);
+      expect(first.sourceKind, FeedbackKind.like);
+
+      // A later feedback repeat does not demote a hand-written sentence.
+      clock.advanceDays(1);
+      final repeated = await repo.add(
+        text: '不想看剧透',
+        polarity: ProfilePolarity.against,
+        sourceKind: FeedbackKind.dislike,
+      );
+      expect(repeated.isManual, isTrue);
+      expect(repeated.hits, 2);
+
+      // Neither does a change of mind, an edit or disabling it.
+      final flipped = await repo.add(
+        text: '不想看剧透',
+        polarity: ProfilePolarity.inFavor,
+        sourceKind: FeedbackKind.like,
+      );
+      expect(flipped.isManual, isTrue);
+      expect(await repo.updateText(first.id, '不想看剧透预告'), isTrue);
+      expect(repo.atoms(enabledOnly: false).single.isManual, isTrue);
+      expect(await repo.setEnabled(first.id, false), isTrue);
+      expect(repo.atoms(enabledOnly: false).single.isManual, isTrue);
+    });
+
     test('ids come from the injected clock and are never reused', () async {
       final clock = _MutableClock(_t0);
       final repo = _repo(_CountingStore(), nowMs: clock.call);
@@ -355,6 +392,31 @@ void main() {
   });
 
   group('effectiveWeight decay (acceptance 4)', () {
+    test('manual_origin_weighs_at_least_a_report', () async {
+      final repo = _repo(_CountingStore());
+      final manual = await repo.add(
+        text: '手动写下的一条',
+        polarity: ProfilePolarity.against,
+        sourceKind: FeedbackKind.like,
+        isManual: true,
+      );
+      final indirectLike = await repo.add(
+        text: '点出来的赞',
+        polarity: ProfilePolarity.inFavor,
+        sourceKind: FeedbackKind.like,
+      );
+      expect(
+        manual.effectiveWeight(_t0),
+        greaterThanOrEqualTo(FeedbackKind.report.weight.toDouble()),
+        reason: 'a manual sentence is the reader\'s own explicit stance',
+      );
+      expect(
+        manual.effectiveWeight(_t0),
+        greaterThan(indirectLike.effectiveWeight(_t0)),
+        reason: 'provenance like must not keep it at the weakest weight',
+      );
+    });
+
     test('decay_lowers_effective_weight', () {
       final atom = ProfileAtom(
         id: 'a1-1',
@@ -610,29 +672,27 @@ void main() {
       expect(full.split(ProfileRepository.summarySeparator).length, 3);
       expect(
         full,
-        _repeat('丙', 15) +
-            '；' +
-            _repeat('乙', 15) +
-            '；' +
-            _repeat('甲', 15),
+        _repeat('丙', 15) + '；' + _repeat('乙', 15) + '；' + _repeat('甲', 15),
       );
       expect(full.runes.length, 47);
     });
 
-    test('a bound that fits nothing returns null rather than half a sentence',
-        () async {
-      final repo = _repo(_CountingStore());
-      await repo.add(
-        text: _repeat('甲', 15),
-        polarity: ProfilePolarity.against,
-        sourceKind: FeedbackKind.dislike,
-      );
-      expect(repo.stanceSummary(maxRunes: 5), isNull);
-      // Never a prefix of a stored sentence.
-      for (final limit in <int>[1, 5, 14]) {
-        expect(repo.stanceSummary(maxRunes: limit), isNull);
-      }
-    });
+    test(
+      'a bound that fits nothing returns null rather than half a sentence',
+      () async {
+        final repo = _repo(_CountingStore());
+        await repo.add(
+          text: _repeat('甲', 15),
+          polarity: ProfilePolarity.against,
+          sourceKind: FeedbackKind.dislike,
+        );
+        expect(repo.stanceSummary(maxRunes: 5), isNull);
+        // Never a prefix of a stored sentence.
+        for (final limit in <int>[1, 5, 14]) {
+          expect(repo.stanceSummary(maxRunes: limit), isNull);
+        }
+      },
+    );
 
     test('exactly the bound is allowed', () async {
       final clock = _MutableClock(_t0);
@@ -756,6 +816,26 @@ void main() {
       expect(texts.contains('最早'), isFalse);
     });
 
+    test('a_manual_row_outlives_an_indirect_like', () async {
+      final clock = _MutableClock(_t0);
+      final repo = _repo(_CountingStore(), nowMs: clock.call, maxAtoms: 1);
+      await repo.add(
+        text: '间接点出来的赞',
+        polarity: ProfilePolarity.inFavor,
+        sourceKind: FeedbackKind.like,
+      );
+      clock.advanceDays(1);
+      await repo.add(
+        text: '手动添加的立场',
+        polarity: ProfilePolarity.against,
+        sourceKind: FeedbackKind.like,
+        isManual: true,
+      );
+      final survivor = repo.atoms().single;
+      expect(survivor.text, '手动添加的立场');
+      expect(survivor.isManual, isTrue);
+    });
+
     test('a corrupt row is evicted before a readable one', () async {
       final store = _CountingStore();
       final repo = _repo(store, maxAtoms: 1);
@@ -806,10 +886,11 @@ void main() {
         sourceKind: FeedbackKind.dislike,
       );
       store.values[ContentGuardStorageKeys.entry(
-        ContentGuardStorageKeys.rules,
-        _accountA.durableId,
-        'r1',
-      )] = 'rule';
+            ContentGuardStorageKeys.rules,
+            _accountA.durableId,
+            'r1',
+          )] =
+          'rule';
 
       await repoA.clear();
       expect(repoA.atoms(), isEmpty);
@@ -850,7 +931,10 @@ void main() {
         ContentGuardStorageKeys.violations,
         _accountA.durableId,
         StorageIdCodec.encode('a1-1'),
-      )] = _jsonOf(id: 'a1-1', text: '别的域里的行');
+      )] = _jsonOf(
+        id: 'a1-1',
+        text: '别的域里的行',
+      );
       expect(repoA.atoms(), isEmpty);
     });
 
@@ -990,10 +1074,39 @@ void main() {
         lastSeenMs: _t0 + 5,
         hits: 4,
         enabled: false,
+        isManual: true,
       );
       expect(atom.text, '剧 透', reason: 'construction normalises the text');
       expect(ProfileAtom.fromJson(atom.toJson()), atom);
       expect(ProfileAtom.fromJson(jsonEncode(atom.toJson())), atom);
+    });
+
+    test('an_old_row_without_is_manual_decodes_as_false', () {
+      final old = _jsonOf(id: 'a1-1', text: '旧行');
+      final atom = ProfileAtom.fromJson(old);
+      expect(atom, isNotNull);
+      expect(atom!.isManual, isFalse);
+      expect(ProfileAtom.fromJson(jsonEncode(atom.toJson())), isNotNull);
+    });
+
+    test('a_non_boolean_is_manual_is_corrupt', () {
+      expect(
+        ProfileAtom.fromJson(
+          jsonEncode(<String, Object?>{
+            'schemaVersion': 1,
+            'id': 'a1-1',
+            'text': '甲',
+            'polarity': 'against',
+            'sourceKind': 'dislike',
+            'createdAtMs': _t0,
+            'lastSeenMs': _t0,
+            'hits': 1,
+            'enabled': true,
+            'isManual': 'yes',
+          }),
+        ),
+        isNull,
+      );
     });
   });
 

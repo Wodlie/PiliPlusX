@@ -658,10 +658,13 @@ void main() {
       expect(atoms, hasLength(1));
       expect(atoms.single.text, '不想看剧透');
       expect(atoms.single.polarity, ProfilePolarity.against);
-      // 手动条目没有证据支撑，来源固定为最弱的 kind。
+      // 手动条目没有证据支撑，来源仍记为最弱的 kind；「手动」是独立标记，
+      // 不靠 kind 表达，所以负向立场不会被显示成「点赞」。
       expect(atoms.single.sourceKind, FeedbackKind.like);
+      expect(atoms.single.isManual, isTrue);
       expect(atoms.single.hits, 1);
       expect(find.text('不想看剧透'), findsOneWidget);
+      expect(find.text('不想要这类 · 手动添加'), findsOneWidget);
       expect(find.text(_emptyHint), findsNothing);
 
       await _settleTimers(tester);
@@ -696,6 +699,8 @@ void main() {
       expect(atom.polarity, ProfilePolarity.inFavor);
       expect(atom.text, '喜欢科普区');
       expect(atom.sourceKind, FeedbackKind.like);
+      expect(atom.isManual, isTrue);
+      expect(find.text('喜欢这类 · 手动添加'), findsOneWidget);
 
       await _settleTimers(tester);
     });
@@ -987,6 +992,80 @@ void main() {
       await _flushShort(tester);
       expect(_repo().atoms(enabledOnly: false), isEmpty);
 
+      await _settleTimers(tester);
+    });
+
+    testWidgets('a_format_error_is_named_and_the_retry_button_stays', (
+      tester,
+    ) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await resetAi(tester);
+      await _seedEvents(tester, [
+        _event('r1', FeedbackKind.report, text: '剧透狗别发了', at: 100),
+      ]);
+
+      final transport = _StubDraftTransport(raw: 'not json at all');
+      await _pumpPage(tester, transport: transport);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('contentGuardProfileDistill')));
+      await _flushShort(tester);
+
+      // 解析失败不是「模型没归纳出东西」：要指名格式问题，且不能把重试藏掉。
+      expect(find.text('模型返回格式无法解析'), findsOneWidget);
+      expect(
+        find.byKey(const Key('contentGuardProfileDistillError')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('contentGuardProfileDistillRetry')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('contentGuardProfileAccept')),
+        findsNothing,
+      );
+
+      await tester.tap(
+        find.byKey(const Key('contentGuardProfileDistillRetry')),
+      );
+      await _flushShort(tester);
+      expect(transport.calls, 2);
+      expect(find.text('模型返回格式无法解析'), findsOneWidget);
+
+      await tester.tap(find.text('关闭'));
+      await _flushShort(tester);
+      expect(_repo().atoms(enabledOnly: false), isEmpty);
+      await _settleTimers(tester);
+    });
+
+    testWidgets('a_fenced_json_answer_is_read_normally', (tester) async {
+      _useTallSurface(tester);
+      await resetAll(tester);
+      await resetAi(tester);
+      await _seedEvents(tester, [
+        _event('r1', FeedbackKind.report, text: '剧透狗别发了', at: 100),
+        _event('r2', FeedbackKind.dislike, text: '又是抽奖', at: 200),
+        _event('r3', FeedbackKind.like, text: '这个科普不错', at: 300),
+      ]);
+
+      final transport = _StubDraftTransport(
+        raw: '```json\n$_twoCandidateAnswer\n```',
+      );
+      await _pumpPage(tester, transport: transport);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('contentGuardProfileDistill')));
+      await _flushShort(tester);
+
+      // Common model formatting must not be mistaken for an unreadable answer.
+      expect(find.text('不想看剧透'), findsOneWidget);
+      expect(find.text('喜欢科普'), findsOneWidget);
+      expect(find.text('采纳选中的 2 条'), findsOneWidget);
+
+      await tester.tap(find.text('关闭'));
+      await _flushShort(tester);
       await _settleTimers(tester);
     });
 

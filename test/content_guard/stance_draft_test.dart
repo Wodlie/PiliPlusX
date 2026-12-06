@@ -93,15 +93,72 @@ void main() {
         final result = _decode(raw);
         expect(result.candidates, isEmpty, reason: raw);
         expect(result.rejectedCount, 0, reason: raw);
+        expect(
+          result.parseFailed,
+          isTrue,
+          reason: 'unparseable is not the same answer as an empty list: $raw',
+        );
       }
     });
 
-    test('an_object_without_a_candidate_list_is_empty', () {
+    test('a_valid_but_empty_answer_is_not_a_parse_failure', () {
+      for (final raw in <String>['[]', '{"candidates":[]}']) {
+        final result = _decode(raw);
+        expect(result.candidates, isEmpty, reason: raw);
+        expect(result.rejectedCount, 0, reason: raw);
+        expect(
+          result.parseFailed,
+          isFalse,
+          reason:
+              'the model answered in the agreed shape; it simply proposed '
+              'nothing: $raw',
+        );
+      }
+    });
+
+    test('an_object_without_a_candidate_list_is_a_parse_failure', () {
       final result = _decode(
         jsonEncode(<String, Object?>{'items': <Object?>[]}),
       );
       expect(result.candidates, isEmpty);
       expect(result.rejectedCount, 0);
+      expect(
+        result.parseFailed,
+        isTrue,
+        reason: 'a legal object without the agreed wire shape is unreadable',
+      );
+    });
+
+    test('an_outer_markdown_json_fence_is_stripped', () {
+      final result = _decode('```json\n${_bare(<Object?>[_item()])}\n```');
+      expect(result.parseFailed, isFalse);
+      expect(result.candidates, hasLength(1));
+      expect(result.candidates.single.text, '不想看剧透');
+      expect(result.rejectedCount, 0);
+    });
+
+    test('a_fenced_wrapped_object_is_stripped_too', () {
+      final result = _decode(
+        '```JSON\n${_wrapped(<Object?>[
+          _item(polarity: 'inFavor', evidence: const <int>[2]),
+        ])}\n```',
+      );
+      expect(result.parseFailed, isFalse);
+      expect(result.candidates.single.polarity, ProfilePolarity.inFavor);
+    });
+
+    test('prose_outside_a_fence_still_fails', () {
+      final result = _decode(
+        '好的，结果如下：\n```json\n${_bare(<Object?>[_item()])}\n```',
+      );
+      expect(result.parseFailed, isTrue);
+    });
+
+    test('a_fence_that_does_not_wrap_the_whole_answer_still_fails', () {
+      final result = _decode(
+        '```json\n${_bare(<Object?>[_item()])}\n```\n以上就是结果。',
+      );
+      expect(result.parseFailed, isTrue);
     });
   });
 

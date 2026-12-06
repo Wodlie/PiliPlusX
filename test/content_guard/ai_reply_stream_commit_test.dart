@@ -37,7 +37,8 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
 import 'package:PiliPlus/pages/common/reply/reply_guard_mixin.dart';
 import 'package:PiliPlus/services/content_guard/feedback/feedback_event.dart'
-    show FeedbackKind;
+    show FeedbackEvent, FeedbackKind;
+import 'package:PiliPlus/services/content_guard/feedback/feedback_recorder.dart';
 import 'package:PiliPlus/services/content_guard/feedback/profile_atom.dart'
     show ProfilePolarity;
 import 'package:PiliPlus/services/content_guard/feedback/profile_repository.dart';
@@ -1189,5 +1190,141 @@ void main() {
     expect(fake.calls.single.stance, isNull);
     expect(fake.calls.single.rows, hasLength(1));
     expect(controller.guardAiLastFailureCode, isNull);
+  });
+
+  test('accepting_a_suggestion_records_the_comment_it_came_from', () async {
+    // The profile learns from blocked authors through the block event's
+    // targetText. Without the comment text the event is filtered out by
+    // selectStanceEvidence, so this asserts the text the card was drawn for,
+    // not merely that an event was written.
+    _expectPrefGatesOpen();
+    await GStorage.setting.put(
+      SettingBoxKey.contentGuardSuggestionsEnabled,
+      true,
+    );
+    await GStorage.setting.put(
+      SettingBoxKey.contentGuardSuggestionThreshold,
+      1,
+    );
+    ReplyGrpc.antiGoodsReply = true;
+    addTearDown(() {
+      ReplyGrpc.antiGoodsReply = false;
+      Pref.removeBlackMid(9001);
+    });
+
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'suggestion-text', transport: fake);
+    await controller.syncContentGuard();
+    final lease = controller.contentGuardLease;
+    expect(lease, isNotNull);
+
+    // Put a renderable author suggestion in the store before the row is
+    // judged. The single goods violation below keeps it at the threshold.
+    final machine = lease!.service.suggestions;
+    final suggestionId = machine.suggestionIdFor('9001');
+    await machine.reconcile(authorUid: '9001', violationCount: 1);
+    await machine.present(suggestionId);
+
+    const String body = 'look https://gaoneng.bilibili.com/tetris/1';
+    await _commit(controller, <ReplyInfo>[
+      ReplyInfo(
+        id: Int64(13001),
+        mid: Int64(9001),
+        ctime: Int64(1700000000),
+        content: Content()..message = body,
+        member: Member()..level = Int64(6),
+      ),
+    ]);
+
+    final anchor = controller.guardSuggestionAnchorAt(0);
+    expect(
+      anchor,
+      isNotNull,
+      reason: 'the card must be live before it is acted on',
+    );
+    expect(anchor!.contentId, '13001');
+    expect(anchor.authorUid, '9001');
+    expect(await controller.acceptGuardSuggestion(anchor), isTrue);
+
+    // The sink write is deliberately unawaited; give it the event loop.
+    final recorder = FeedbackRecorder(
+      store: HiveKeyValueStore(GStorage.contentGuard!),
+      account: scopeOf(Accounts.main),
+    );
+    List<FeedbackEvent> events = const <FeedbackEvent>[];
+    for (var i = 0; i < 50; i++) {
+      await pumpEventQueue();
+      events = recorder.events();
+      if (events.any((event) => event.kind == FeedbackKind.block)) break;
+    }
+    final blocked = events
+        .where(
+          (event) =>
+              event.kind == FeedbackKind.block && event.targetId == '9001',
+        )
+        .toList();
+    expect(blocked, hasLength(1));
+    expect(
+      blocked.single.targetText,
+      body,
+      reason: 'the accepted card must carry the comment it was drawn for',
+    );
+  });
+
+  test('a_stream_that_dies_when_ai_is_off_releases_only_unanswered_rows', () async {
+    // The batch is stamped before the request. If the AI switch closes and the
+    // transport simply stops, the unanswered rows used to keep their marks for
+    // the whole generation, so a later schedule could never re-judge them.
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'ai-off', transport: fake);
+    expect(controller.aiGuardEnabled, isTrue);
+    await controller.syncContentGuard();
+
+    final rows = <ReplyInfo>[
+      _reply(id: 14001, message: 'first sharp comment'),
+      _reply(id: 14002, message: 'second comment'),
+    ];
+    await _commit(controller, rows);
+    expect(fake.calls, hasLength(1));
+    expect(fake.calls.single.rows, hasLength(2));
+
+    // One row really gets a verdict; the other is still unanswered when the
+    // gate closes and the stream ends without an error.
+    await fake.emit(0, _verdictLine('r0'));
+    expect(controller.guardAiRevision.value, 1);
+    expect(
+      controller.contentGuardProjection!.forContentId('14001')!.isCollapsed,
+      isTrue,
+    );
+    await GStorage.setting.put(SettingBoxKey.contentGuardAiEnabled, false);
+    await fake.finish(0);
+
+    // The queue must not send a second batch while the gate is closed.
+    expect(fake.calls, hasLength(1));
+    expect(fake.hasSubscriber(0), isFalse);
+
+    await GStorage.setting.put(SettingBoxKey.contentGuardAiEnabled, true);
+    // Re-evaluating the SAME list in the SAME generation is what the released
+    // marks must enable. The answered row stays marked and must not be sent
+    // again; the unanswered one must be.
+    await controller.evaluateGuardRows();
+    await _settle();
+
+    expect(fake.calls, hasLength(2));
+    expect(
+      fake.calls.last.rows.map((row) => row.text).toList(),
+      <String>['second comment'],
+      reason: 'only the row that never got a verdict may be re-planned',
+    );
+    expect(fake.calls.last.rows.single.rowId, 'r0');
+
+    await fake.emit(1, _verdictLine('r0'));
+    expect(controller.guardAiRevision.value, 2);
+    expect(
+      controller.contentGuardProjection!.forContentId('14002')!.isCollapsed,
+      isTrue,
+    );
   });
 }
