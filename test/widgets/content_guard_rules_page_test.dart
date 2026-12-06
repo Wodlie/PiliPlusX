@@ -67,12 +67,19 @@ void _useTallSurface(WidgetTester tester) {
 /// 只要还压着一笔「fake zone 发起、续体没跑完」的写，真实 zone 里发出的下一笔就
 /// 永远等不到它——整个用例挂死到 dart_test 的 10 分钟上限，随后同一文件里每个用例
 /// 都撞上 `Reentrant call to runAsync() denied`。
+/// 把 Hive 的写队列推完。
+///
+/// 这个文件用真实 Hive（规则卡片仓库没有注入口），而 `hive_ce` 的写是串行的：
+/// `syncWrite` 先 await 上一笔写的 completer。点击回调发起的写落在本用例的
+/// fake-async zone，续体只有 `pump()` 能推进；真实文件 I/O 只在 `runAsync`
+/// 的时间片里跑。两者必须交替，且轮数要够——不足会留下一笔没跑完的写，下一笔
+/// 永远等不到它。
 Future<void> _settleWrites(WidgetTester tester) async {
-  for (var i = 0; i < 2; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
+  for (var i = 0; i < 20; i++) {
     await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
   }
 }
 
@@ -88,9 +95,10 @@ Future<void> _real(WidgetTester tester, Future<void> Function() body) async {
 /// 让写盘跑完再把结果 pump 回界面。
 Future<void> _flushShort(WidgetTester tester) async {
   await _settleWrites(tester);
-  // 对话框的退场动画走完，否则「对话框已关」的断言会撞上还在树上的旧面板。
-  await tester.pump(const Duration(milliseconds: 300));
-  await tester.pump(const Duration(milliseconds: 300));
+  // 页面在对话框 pop 之后要等退出过渡走完（300ms）才销毁控制器，这里必须把
+  // 那段真实时间推过去，否则退场中的 TextField 会读一个已销毁的控制器。
+  await tester.pump(const Duration(milliseconds: 350));
+  await tester.pump(const Duration(milliseconds: 350));
 }
 
 /// 走完可能残留的计时器与动画，避免拆树时因为残留 timer 失败。
