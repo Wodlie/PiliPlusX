@@ -142,10 +142,10 @@ Future<void> _settleWrites(WidgetTester tester) async {
 
 /// 在真实事件循环里跑一次真实 I/O：widget 测试体处于 fake-async，直接 await
 /// 一次 Hive 读写会把用例挂住，必须走 runAsync。
-///
-/// 进真实 zone 之前先把上一笔遗留的写推完，理由见 [_settleWrites]。
 Future<void> _real(WidgetTester tester, Future<void> Function() body) async {
-  await _settleWrites(tester);
+  // 不要在这里先 `_settleWrites`：`_real` 的调用点都是「Hive 队列本来就是空的」
+  // 的时刻（每个用例开头的 `_resetState`），先进一个探针写反而是在队列空闲时
+  // 额外制造一次等待，而那次等待跨 zone，永远等不到。
   await tester.runAsync(body);
 }
 
@@ -162,9 +162,6 @@ Future<void> _resetState(WidgetTester tester) => _real(tester, () async {
 });
 
 /// 让真实 I/O（Hive 写盘）跑完，再把结果 pump 回界面。
-///
-/// 两轮 runAsync 是因为写入由对话框回调发起、完成于真实事件循环：只 flush 一次
-/// 时断言可能早于落盘。末尾的长 pump 走完 SmartDialog 提示的计时器。
 Future<void> _flushRealAsync(WidgetTester tester) async {
   // 顺序要紧：`tap` 只是排下了对话框的 pop 与随后的异步写，先 pump 一帧让它们
   // 真正开始，再让真实 I/O 跑完，最后 pump 把结果应用到界面上。反过来先
@@ -181,7 +178,6 @@ Future<void> _flushRealAsync(WidgetTester tester) async {
 
 /// 收尾：拆树并把提示的计时器走完，否则用例会以 "A Timer is still pending" 结束。
 Future<void> _settleTimers(WidgetTester tester) async {
-  // 拆树前把写队列推干净：留下半笔写会毒化这个 box，后面的用例全都挂死。
   await _settleWrites(tester);
   await tester.pumpWidget(const SizedBox.shrink());
   await tester.pump(const Duration(seconds: 5));
