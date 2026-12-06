@@ -248,12 +248,20 @@ const String _twoCandidateAnswer =
     '[{"text":"不想看剧透","polarity":"against","evidence":[0]},'
     '{"text":"喜欢科普","polarity":"inFavor","evidence":[2]}]';
 
-Future<void> _pumpPage(WidgetTester tester, {RuleDraftTransport? transport}) =>
-    tester.pumpWidget(
-      _host(
-        ContentGuardProfilePage(draftTransport: transport, store: _store),
-      ),
-    );
+Future<void> _pumpPage(
+  WidgetTester tester, {
+  RuleDraftTransport? transport,
+  bool injectStore = true,
+}) => tester.pumpWidget(
+  _host(
+    ContentGuardProfilePage(
+      draftTransport: transport,
+      // 降级用例要证明「没有存储」时的样子，所以它必须走真实的 null box
+      // 而不是被注入的内存 store。
+      store: injectStore ? _store : null,
+    ),
+  ),
+);
 
 Switch _rowSwitch(WidgetTester tester, String id) => tester.widget<Switch>(
   find.byKey(ValueKey<String>('contentGuardProfileSwitch-$id')),
@@ -582,7 +590,7 @@ void main() {
       final savedBox = GStorage.contentGuard;
       GStorage.contentGuard = null;
       try {
-        await _pumpPage(tester);
+        await _pumpPage(tester, injectStore: false);
         await tester.pump();
 
         expect(find.text(_unavailableHint), findsOneWidget);

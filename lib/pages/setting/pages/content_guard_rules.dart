@@ -1,5 +1,6 @@
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/pages/common/reply/reply_guard_feedback.dart';
+import 'package:PiliPlus/pages/setting/widgets/dialog_disposal.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_card.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_card_repository.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_draft.dart';
@@ -463,7 +464,7 @@ class _ContentGuardRulesPageState extends State<ContentGuardRulesPage> {
         );
       },
     );
-    inputController.dispose();
+    await disposeAfterDialogExit(inputController);
     if (accepted == null || accepted.isEmpty) {
       return;
     }
@@ -657,8 +658,10 @@ class _ContentGuardRulesPageState extends State<ContentGuardRulesPage> {
         );
       },
     );
-    valueController.dispose();
-    labelController.dispose();
+    await disposeAllAfterDialogExit(<TextEditingController>[
+      valueController,
+      labelController,
+    ]);
     if (card == null) {
       return;
     }
