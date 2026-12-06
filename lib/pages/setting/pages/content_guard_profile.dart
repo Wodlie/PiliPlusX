@@ -1,6 +1,5 @@
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/pages/common/reply/reply_guard_feedback.dart';
-import 'package:PiliPlus/pages/setting/widgets/dialog_disposal.dart';
 import 'package:PiliPlus/services/content_guard/feedback/feedback_event.dart';
 import 'package:PiliPlus/services/content_guard/feedback/feedback_recorder.dart';
 import 'package:PiliPlus/services/content_guard/feedback/profile_atom.dart';
@@ -93,10 +92,8 @@ String _draftErrorText(RuleDraftException error) {
   };
 }
 
-/// 提示「去配置 AI」的那一句。与规则卡片页同一句，用户在两处看到的指路一致。
-const String _aiUnconfiguredHint = '请先在「AI 判定服务配置」里填写端点、模型与 Key';
-
-/// 账本为空时的那一句。
+/// 账本为空时的那一句。AI 未配置的提示由 [contentGuardAiUnconfiguredHint]
+/// 提供，规则卡片页与本页共用，避免两处文案漂移。
 const String _noFeedbackHint = '还没有可提炼的反馈';
 
 class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
@@ -225,44 +222,10 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
     if (repository == null) {
       return;
     }
-    final controller = TextEditingController(text: atom.text);
     final edited = await showDialog<String>(
       context: context,
-      builder: (ctx) {
-        final theme = Theme.of(ctx);
-        return AlertDialog(
-          constraints: Style.dialogFixedConstraints,
-          title: const Text('修改立场'),
-          content: TextField(
-            key: const Key('contentGuardProfileEditField'),
-            controller: controller,
-            autofocus: true,
-            minLines: 1,
-            maxLines: 3,
-            decoration: const InputDecoration(
-              hintText: '一句话说明你不想要或喜欢哪类内容',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(
-                '取消',
-                style: TextStyle(color: theme.colorScheme.outline),
-              ),
-            ),
-            TextButton(
-              key: const Key('contentGuardProfileEditSave'),
-              onPressed: () => Navigator.pop(ctx, controller.text),
-              child: const Text('保存'),
-            ),
-          ],
-        );
-      },
+      builder: (ctx) => _ProfileEditDialog(initialText: atom.text),
     );
-    // 退出过渡走完再销毁，否则退场中的 TextField 会读一个已销毁的控制器。
-    await disposeAfterDialogExit(controller);
     if (edited == null) {
       return;
     }
@@ -294,89 +257,10 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
     if (repository == null) {
       return;
     }
-    final controller = TextEditingController();
-    var polarity = ProfilePolarity.against;
     final added = await showDialog<(String, ProfilePolarity)>(
       context: context,
-      builder: (ctx) {
-        final theme = Theme.of(ctx);
-        return StatefulBuilder(
-          builder: (ctx, setLocal) {
-            final String text = controller.text.trim();
-            final int runes = text.runes.length;
-            final bool tooLong = runes > ProfileAtom.textMaxLength;
-            return AlertDialog(
-              constraints: Style.dialogFixedConstraints,
-              title: const Text('手动添加立场'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    TextField(
-                      key: const Key('contentGuardProfileAddInput'),
-                      controller: controller,
-                      autofocus: true,
-                      minLines: 1,
-                      maxLines: 3,
-                      onChanged: (_) => setLocal(() {}),
-                      decoration: InputDecoration(
-                        hintText: '一句话说明你不想要或喜欢哪类内容',
-                        border: const OutlineInputBorder(),
-                        helperText: '$runes/${ProfileAtom.textMaxLength}',
-                        errorText: tooLong
-                            ? '最多 ${ProfileAtom.textMaxLength} 字'
-                            : null,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    RadioGroup<ProfilePolarity>(
-                      groupValue: polarity,
-                      onChanged: (value) {
-                        if (value != null) {
-                          setLocal(() => polarity = value);
-                        }
-                      },
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final option in ProfilePolarity.values)
-                            RadioListTile<ProfilePolarity>(
-                              key: ValueKey<String>(
-                                'contentGuardProfileAddPolarity-${option.name}',
-                              ),
-                              dense: true,
-                              value: option,
-                              title: Text(_polarityLabel(option)),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: Text(
-                    '取消',
-                    style: TextStyle(color: theme.colorScheme.outline),
-                  ),
-                ),
-                TextButton(
-                  key: const Key('contentGuardProfileAddConfirm'),
-                  onPressed: text.isEmpty || tooLong
-                      ? null
-                      : () => Navigator.pop(ctx, (text, polarity)),
-                  child: const Text('确定'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (ctx) => const _ProfileAddDialog(),
     );
-    await disposeAfterDialogExit(controller);
     if (added == null) {
       return;
     }
@@ -422,7 +306,7 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
     if (transport == null) {
       // 没有端点/模型/密钥就没有可以发出去的东西：直接说清楚该去哪儿填，
       // 而不是摆一个必然失败的对话框。
-      SmartDialog.showToast(_aiUnconfiguredHint);
+      SmartDialog.showToast(contentGuardAiUnconfiguredHint);
       return;
     }
 
@@ -439,9 +323,19 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
     var started = false;
 
     /// 作用域在这一刻是否仍然是发起时的那个。
-    bool sameScope() =>
-        repository.accountScopeId == scopeAtStart &&
-        _collectorSharesScope(repository);
+    ///
+    /// 主账号必须现读：`repository` 是页面初始化时按当时主账号构造的薄壳，
+    /// 它的 `accountScopeId` 不会随后台切号而变，拿它和 `scopeAtStart` 比是
+    /// 永真式。切号后继续读旧仓库，就会把旧账号的画像写进新账号的作用域。
+    bool sameScope() {
+      final current = contentGuardProfileRepository(
+        Accounts.main,
+        injectedStore: widget.store,
+      );
+      return current != null &&
+          current.accountScopeId == scopeAtStart &&
+          _collectorSharesScope(current);
+    }
 
     final List<StanceDraftCandidate>? accepted =
         await showDialog<List<StanceDraftCandidate>>(
@@ -846,6 +740,157 @@ class _ContentGuardProfilePageState extends State<ContentGuardProfilePage> {
           const Divider(height: 1),
         ],
         const SizedBox(height: 24),
+      ],
+    );
+  }
+}
+
+/// 修改立场文本的对话框。
+///
+/// 控制器是 State 的字段，`dispose()` 在对话框被真正拆除时自然释放，不再需要
+/// 在 `showDialog` 返回后等 300ms 退场动画。
+class _ProfileEditDialog extends StatefulWidget {
+  const _ProfileEditDialog({required this.initialText});
+
+  final String initialText;
+
+  @override
+  State<_ProfileEditDialog> createState() => _ProfileEditDialogState();
+}
+
+class _ProfileEditDialogState extends State<_ProfileEditDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialText,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      constraints: Style.dialogFixedConstraints,
+      title: const Text('修改立场'),
+      content: TextField(
+        key: const Key('contentGuardProfileEditField'),
+        controller: _controller,
+        autofocus: true,
+        minLines: 1,
+        maxLines: 3,
+        decoration: const InputDecoration(
+          hintText: '一句话说明你不想要或喜欢哪类内容',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(
+            '取消',
+            style: TextStyle(color: theme.colorScheme.outline),
+          ),
+        ),
+        TextButton(
+          key: const Key('contentGuardProfileEditSave'),
+          onPressed: () => Navigator.pop(context, _controller.text),
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  }
+}
+
+/// 手动添加立场的对话框：文本与极性同属一个 State。
+class _ProfileAddDialog extends StatefulWidget {
+  const _ProfileAddDialog();
+
+  @override
+  State<_ProfileAddDialog> createState() => _ProfileAddDialogState();
+}
+
+class _ProfileAddDialogState extends State<_ProfileAddDialog> {
+  final TextEditingController _controller = TextEditingController();
+  ProfilePolarity _polarity = ProfilePolarity.against;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final String text = _controller.text.trim();
+    final int runes = text.runes.length;
+    final bool tooLong = runes > ProfileAtom.textMaxLength;
+    return AlertDialog(
+      constraints: Style.dialogFixedConstraints,
+      title: const Text('手动添加立场'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              key: const Key('contentGuardProfileAddInput'),
+              controller: _controller,
+              autofocus: true,
+              minLines: 1,
+              maxLines: 3,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                hintText: '一句话说明你不想要或喜欢哪类内容',
+                border: const OutlineInputBorder(),
+                helperText: '$runes/${ProfileAtom.textMaxLength}',
+                errorText: tooLong ? '最多 ${ProfileAtom.textMaxLength} 字' : null,
+              ),
+            ),
+            const SizedBox(height: 12),
+            RadioGroup<ProfilePolarity>(
+              groupValue: _polarity,
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => _polarity = value);
+                }
+              },
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final option in ProfilePolarity.values)
+                    RadioListTile<ProfilePolarity>(
+                      key: ValueKey<String>(
+                        'contentGuardProfileAddPolarity-${option.name}',
+                      ),
+                      dense: true,
+                      value: option,
+                      title: Text(_polarityLabel(option)),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(
+            '取消',
+            style: TextStyle(color: theme.colorScheme.outline),
+          ),
+        ),
+        TextButton(
+          key: const Key('contentGuardProfileAddConfirm'),
+          onPressed: text.isEmpty || tooLong
+              ? null
+              : () => Navigator.pop(context, (text, _polarity)),
+          child: const Text('确定'),
+        ),
       ],
     );
   }

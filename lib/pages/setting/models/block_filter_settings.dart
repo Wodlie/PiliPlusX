@@ -1,6 +1,7 @@
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/custom_icon.dart';
 import 'package:PiliPlus/grpc/reply.dart';
+import 'package:PiliPlus/http/content_guard_ai_provider.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/dynamics/result.dart' show DynamicsDataModel;
 import 'package:PiliPlus/pages/setting/models/model.dart';
@@ -79,10 +80,13 @@ Future<void> _showContentGuardAiCredentialsDialog(
   }
   final store = HiveKeyValueStore(box);
   String endpoint = Pref.contentGuardAiEndpoint;
+  final String initialEndpoint = endpoint;
   String model = Pref.contentGuardAiModel;
   String apiKey = '';
   bool hasKey = AiCredentials.isConfigured(store);
   bool allowNoKey = Pref.contentGuardAiAllowNoKey;
+  // 非空端点必须先过安全边界才允许保存；空端点仍按「未配置」放行。
+  String? endpointError;
 
   final saved = await showDialog<bool>(
     context: context,
@@ -107,15 +111,23 @@ Future<void> _showContentGuardAiCredentialsDialog(
                 const SizedBox(height: 12),
                 TextFormField(
                   key: const Key('contentGuardAiEndpointField'),
-                  initialValue: endpoint,
+                  initialValue: initialEndpoint,
                   keyboardType: TextInputType.url,
                   autocorrect: false,
                   enableSuggestions: false,
-                  onChanged: (value) => endpoint = value,
-                  decoration: const InputDecoration(
+                  onChanged: (value) {
+                    endpoint = value;
+                    // 用户开始改端点就把上一次的保存错误收起来，别让一条已经
+                    // 不再成立的提示压在正在输入的内容上。
+                    if (endpointError != null) {
+                      setDialogState(() => endpointError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
                     labelText: '端点 URL',
                     hintText: 'https://example.com/v1/chat/completions',
-                    border: OutlineInputBorder(),
+                    errorText: endpointError,
+                    border: const OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -140,7 +152,13 @@ Future<void> _showContentGuardAiCredentialsDialog(
                   onChanged: (value) => apiKey = value,
                   decoration: InputDecoration(
                     labelText: 'API 密钥',
-                    hintText: hasKey ? '已配置（留空则不修改）' : '留空表示不发送密钥',
+                    // 没存密钥时提示必须和当前开关一致：开关打开后「留空表示
+                    // 不发送密钥」才是合法配置；关着时留空等于没有凭据策略。
+                    hintText: hasKey
+                        ? '已配置（留空则不修改）'
+                        : allowNoKey
+                        ? '无需鉴权，留空即可'
+                        : '需填写 API 密钥',
                     border: const OutlineInputBorder(),
                   ),
                 ),
@@ -193,9 +211,18 @@ Future<void> _showContentGuardAiCredentialsDialog(
               key: const Key('contentGuardAiSaveButton'),
               onPressed: () async {
                 // 三项都 trim：纯空白与留空必须落到同一个「未配置」上。
+                final endpointValue = endpoint.trim();
+                // 留空 = 未配置，仍然允许保存；非空但不安全/不合法则拦住。
+                if (endpointValue.isNotEmpty) {
+                  final problem = validateContentGuardAiEndpoint(endpointValue);
+                  if (problem != null) {
+                    setDialogState(() => endpointError = problem);
+                    return;
+                  }
+                }
                 await GStorage.setting.put(
                   SettingBoxKey.contentGuardAiEndpoint,
-                  endpoint.trim(),
+                  endpointValue,
                 );
                 await GStorage.setting.put(
                   SettingBoxKey.contentGuardAiModel,

@@ -637,6 +637,33 @@ void main() {
       expect(repo.stanceSummary(), isNull, reason: 'disabled-only is empty');
     });
 
+    test('every_atom_keeps_its_polarity_prefix', () async {
+      final repo = _repo(_CountingStore());
+      await repo.add(
+        text: '剧透',
+        polarity: ProfilePolarity.against,
+        sourceKind: FeedbackKind.dislike,
+      );
+      await repo.add(
+        text: '科普',
+        polarity: ProfilePolarity.inFavor,
+        sourceKind: FeedbackKind.like,
+      );
+
+      final summary = repo.stanceSummary()!;
+      // 两个短词单独出现都不带方向；汇总必须补回正负极性。
+      expect(summary, contains('${ProfileRepository.againstPrefix}剧透'));
+      expect(summary, contains('${ProfileRepository.inFavorPrefix}科普'));
+      expect(
+        summary,
+        isNot(contains('${ProfileRepository.summarySeparator}剧透')),
+      );
+      expect(
+        summary,
+        isNot(contains('${ProfileRepository.summarySeparator}科普')),
+      );
+    });
+
     test('stance_summary_is_bounded', () async {
       final clock = _MutableClock(_t0);
       final repo = _repo(_CountingStore(), nowMs: clock.call);
@@ -658,23 +685,37 @@ void main() {
         sourceKind: FeedbackKind.dislike,
       );
 
-      // 15 + 1 + 15 = 31 fits a 40-rune bound; adding the third needs 47.
+      // 每条 against 前缀「不想要：」占 4 rune，15 字正文合计 19；
+      // 19 + 1 + 19 = 39 能放进 40，加上第三条就超了。
       final bounded = repo.stanceSummary(maxRunes: 40)!;
       expect(bounded.runes.length, lessThanOrEqualTo(40));
       final parts = bounded.split(ProfileRepository.summarySeparator);
       expect(parts.length, 2);
-      expect(parts.first, _repeat('丙', 15));
-      expect(parts.last, _repeat('乙', 15));
-      expect(bounded.runes.length, 31);
+      expect(
+        parts.first,
+        ProfileRepository.againstPrefix + _repeat('丙', 15),
+      );
+      expect(
+        parts.last,
+        ProfileRepository.againstPrefix + _repeat('乙', 15),
+      );
+      expect(bounded.runes.length, 39);
       expect(bounded.contains('甲'), isFalse);
 
       final full = repo.stanceSummary()!;
       expect(full.split(ProfileRepository.summarySeparator).length, 3);
       expect(
         full,
-        _repeat('丙', 15) + '；' + _repeat('乙', 15) + '；' + _repeat('甲', 15),
+        ProfileRepository.againstPrefix +
+            _repeat('丙', 15) +
+            ProfileRepository.summarySeparator +
+            ProfileRepository.againstPrefix +
+            _repeat('乙', 15) +
+            ProfileRepository.summarySeparator +
+            ProfileRepository.againstPrefix +
+            _repeat('甲', 15),
       );
-      expect(full.runes.length, 47);
+      expect(full.runes.length, 59);
     });
 
     test(
@@ -708,7 +749,11 @@ void main() {
         polarity: ProfilePolarity.against,
         sourceKind: FeedbackKind.dislike,
       );
-      expect(repo.stanceSummary(maxRunes: 31)!.runes.length, 31);
+      expect(
+        repo.stanceSummary(maxRunes: 39)!.runes.length,
+        39,
+        reason: 'two prefixed 15-rune sentences plus the separator',
+      );
     });
   });
 
@@ -730,7 +775,7 @@ void main() {
       expect(repo.atoms().length, 1);
       expect(repo.atoms().single.text, '喜欢的');
       final summary = repo.stanceSummary()!;
-      expect(summary, '喜欢的');
+      expect(summary, '${ProfileRepository.inFavorPrefix}喜欢的');
       expect(summary.contains('不喜欢的'), isFalse);
 
       // The row is hidden, not forgotten.
@@ -1007,7 +1052,7 @@ void main() {
       expect(listed.single.text, '好的一行');
       expect(
         repo.stanceSummary(),
-        '好的一行',
+        '${ProfileRepository.againstPrefix}好的一行',
         reason: 'a corrupt row is no poison',
       );
       // The corrupt rows are still keys in the box, so capacity may evict them,

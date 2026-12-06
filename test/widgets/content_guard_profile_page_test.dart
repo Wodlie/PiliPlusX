@@ -84,7 +84,7 @@ const String _emptyHint = '还没有积累任何立场。你点踩、举报或�
 const String _unavailableHint = '独立存储不可用，暂时无法显示立场画像';
 const String _footerHint = '保存后，下一次评论判定会带上这些立场。';
 const String _noFeedbackHint = '还没有可提炼的反馈';
-const String _unconfiguredHint = '请先在「AI 判定服务配置」里填写端点、模型与 Key';
+const String _unconfiguredHint = contentGuardAiUnconfiguredHint;
 
 /// 一个普通的 MaterialApp：页面本身不依赖 GetX（确认框用的是 Navigator.pop），
 /// 所以宿主也不需要 GetMaterialApp。
@@ -110,9 +110,8 @@ void _useTallSurface(WidgetTester tester) {
 /// hive_ce `syncWrite` 先 await 上一笔写、而上一笔的续体被冻结在 fake zone 里
 /// 的那种死等。此前这处用 `runAsync`，正是 10 分钟挂死的来源。
 Future<void> _flushShort(WidgetTester tester) async {
-  // 页面在 `showDialog` 返回后要等退出过渡走完才销毁对话框用过的
-  // `TextEditingController`，所以这里必须把那段真实时间（300ms）推过去；
-  // 少推一次，对话框退场到一半重建时就会读一个已销毁的控制器。
+  // 对话框的入场/退场过渡约 300ms；控制器由独立 StatefulWidget 的 State
+  // 持有，在对话框真正拆除时释放，所以这里只需要把过渡推完。
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 350));
   await tester.pump(const Duration(milliseconds: 350));

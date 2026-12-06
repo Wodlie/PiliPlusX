@@ -1,6 +1,5 @@
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/pages/common/reply/reply_guard_feedback.dart';
-import 'package:PiliPlus/pages/setting/widgets/dialog_disposal.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_card.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_card_repository.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_draft.dart';
@@ -273,215 +272,16 @@ class _ContentGuardRulesPageState extends State<ContentGuardRulesPage> {
     if (transport == null) {
       // 没有端点/模型/凭据就没有可以发出去的东西：直接说清楚该去哪儿填，
       // 而不是先摆一个输入框，再让用户敲完才在提交时撞上 missing_api_key。
-      SmartDialog.showToast('请先在「AI 判定服务配置」里填写端点、模型与 Key');
+      SmartDialog.showToast(contentGuardAiUnconfiguredHint);
       return;
     }
-    final inputController = TextEditingController();
-    var generating = false;
-    // 不可重试的错误没有「重试」：同一个请求带着同一份设置必然同样失败。
-    var retryable = true;
-    String? errorText;
-    RuleDraftResult? result;
-    final selected = <int>{};
-
     final accepted = await showDialog<List<RuleDraftCandidate>>(
       context: context,
-      builder: (ctx) {
-        final theme = Theme.of(ctx);
-        return StatefulBuilder(
-          builder: (ctx, setLocal) {
-            Future<void> generate() async {
-              if (generating) return;
-              final preference = inputController.text.trim();
-              if (preference.isEmpty) return;
-              setLocal(() {
-                generating = true;
-                errorText = null;
-              });
-              final existing = repository.read().cards;
-              final prompt = RuleDraftPrompt.buildPrompt(
-                preference: preference,
-                existing: existing,
-              );
-              try {
-                // 提示词、回答与候选都不进日志：三者都含用户自己写的那句话。
-                final raw = await transport.draftRules(prompt);
-                final decoded = RuleDraftResult.decode(raw, existing: existing);
-                if (!ctx.mounted) return;
-                setLocal(() {
-                  generating = false;
-                  retryable = true;
-                  result = decoded;
-                  // 默认全选：候选来自用户刚写的那句话，逐条取消比逐条勾选
-                  // 更接近「这些都是我要的，除了这一条」。
-                  selected
-                    ..clear()
-                    ..addAll(
-                      List<int>.generate(
-                        decoded.candidates.length,
-                        (index) => index,
-                      ),
-                    );
-                });
-              } on RuleDraftException catch (error) {
-                if (!ctx.mounted) return;
-                setLocal(() {
-                  generating = false;
-                  errorText = _draftErrorText(error);
-                  retryable = error.retryable;
-                });
-              } on Object {
-                // 契约上传输只抛 [RuleDraftException]；真漏出一种别的异常时，
-                // 也不能让它冒到页面之外变成一次没有解释的崩溃。
-                if (!ctx.mounted) return;
-                setLocal(() {
-                  generating = false;
-                  errorText = '生成失败';
-                  retryable = true;
-                });
-              }
-            }
-
-            // 外层变量被两个闭包共用，dart 不会对它们做非空提升；先拷成 final
-            // 局部量，下面才拿得到非空类型。
-            final draft = result;
-            final String? message = errorText;
-            return AlertDialog(
-              constraints: Style.dialogFixedConstraints,
-              title: Text(draft == null ? '用一句话生成候选' : '候选规则'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (draft == null) ...[
-                      TextField(
-                        key: const Key('contentGuardRulesDraftInput'),
-                        controller: inputController,
-                        minLines: 2,
-                        maxLines: 4,
-                        enabled: !generating,
-                        decoration: const InputDecoration(
-                          labelText: '你不想看到什么',
-                          border: OutlineInputBorder(),
-                          hintText: '例如：不想看剧透和引战的评论',
-                        ),
-                      ),
-                      if (message != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          message,
-                          key: const Key('contentGuardRulesDraftError'),
-                          style: TextStyle(color: theme.colorScheme.error),
-                        ),
-                      ],
-                    ] else ...[
-                      Text(
-                        draft.rejectedCount > 0
-                            ? '识别出 ${draft.candidates.length} 条候选，'
-                                  '${draft.rejectedCount} 条无法识别已跳过'
-                            : '识别出 ${draft.candidates.length} 条候选',
-                        style: theme.textTheme.titleSmall,
-                      ),
-                      const SizedBox(height: 8),
-                      if (draft.candidates.isEmpty)
-                        Text(
-                          '没能从这句话里归纳出规则',
-                          style: TextStyle(color: theme.colorScheme.outline),
-                        )
-                      else
-                        for (
-                          var index = 0;
-                          index < draft.candidates.length;
-                          index++
-                        )
-                          CheckboxListTile(
-                            key: ValueKey<String>(
-                              'contentGuardRulesCandidate-$index',
-                            ),
-                            dense: true,
-                            value: selected.contains(index),
-                            onChanged: (value) => setLocal(() {
-                              if (value == true) {
-                                selected.add(index);
-                              } else {
-                                selected.remove(index);
-                              }
-                            }),
-                            title: Text(
-                              '${_kindLabel(draft.candidates[index].kind)} '
-                              '${draft.candidates[index].value}',
-                            ),
-                            subtitle: Text(
-                              _describeCandidate(draft.candidates[index]),
-                            ),
-                          ),
-                    ],
-                  ],
-                ),
-              ),
-              actions: draft == null
-                  ? [
-                      TextButton(
-                        onPressed: generating ? null : () => Navigator.pop(ctx),
-                        child: Text(
-                          '取消',
-                          style: TextStyle(color: theme.colorScheme.outline),
-                        ),
-                      ),
-                      // 不可重试的错误不给「重试」：同一个请求带着同一份设置必然
-                      // 同样失败，摆一个必然失败的按钮只会让用户以为是自己没点对。
-                      if (message != null && retryable)
-                        TextButton(
-                          key: const Key('contentGuardRulesDraftRetry'),
-                          onPressed: generate,
-                          child: const Text('重试'),
-                        ),
-                      TextButton(
-                        key: const Key('contentGuardRulesDraftGenerate'),
-                        // generating 期间按钮连回调都不挂：这是「不允许重复提交」
-                        // 唯一不需要靠额外状态位维持的写法。
-                        onPressed: generating ? null : generate,
-                        child: generating
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Text('生成'),
-                      ),
-                    ]
-                  : [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: Text(
-                          '关闭',
-                          style: TextStyle(color: theme.colorScheme.outline),
-                        ),
-                      ),
-                      if (draft.candidates.isNotEmpty)
-                        TextButton(
-                          key: const Key('contentGuardRulesAccept'),
-                          onPressed: selected.isEmpty
-                              ? null
-                              : () {
-                                  final picked = selected.toList()..sort();
-                                  Navigator.pop(ctx, <RuleDraftCandidate>[
-                                    for (final index in picked)
-                                      draft.candidates[index],
-                                  ]);
-                                },
-                          child: Text('采纳选中的 ${selected.length} 条'),
-                        ),
-                    ],
-            );
-          },
-        );
-      },
+      builder: (ctx) => _RuleDraftDialog(
+        repository: repository,
+        transport: transport,
+      ),
     );
-    await disposeAfterDialogExit(inputController);
     if (accepted == null || accepted.isEmpty) {
       return;
     }
@@ -516,14 +316,6 @@ class _ContentGuardRulesPageState extends State<ContentGuardRulesPage> {
     _reload();
   }
 
-  /// 候选的副标题：动作 + 可选理由，与列表行的 [_describe] 同一副口径。
-  String _describeCandidate(RuleDraftCandidate candidate) {
-    final rationale = candidate.rationale;
-    return rationale == null
-        ? _actionLabel(candidate.action)
-        : '${_actionLabel(candidate.action)} · $rationale';
-  }
-
   Future<void> _openForm({RuleCard? existing}) async {
     final repository = _repository;
     if (repository == null || _isCorrupt) {
@@ -531,154 +323,10 @@ class _ContentGuardRulesPageState extends State<ContentGuardRulesPage> {
     }
     // id 在对话框打开时就定下来：新增的两次确定不能写出两张同 id 的卡片。
     final id = existing?.id ?? nextCardId(_document.cards);
-    final valueController = TextEditingController(
-      text: existing?.value ?? '',
-    );
-    final labelController = TextEditingController(text: existing?.label ?? '');
-    // 类型与动作由外层变量承载，StatefulBuilder 重建时读的就是这里的最新值。
-    var kind = existing?.kind ?? RuleCardKind.keyword;
-    var action = existing?.action ?? RuleCardAction.collapse;
-    // 刚打开的对话框不急着报「内容不能为空」：那会让一个还没输入的表单一开始
-    // 就是红字。用户动过之后（或内容超长）才提示，确定按钮则始终跟着校验走。
-    var touched = false;
     final card = await showDialog<RuleCard>(
       context: context,
-      builder: (ctx) {
-        final theme = Theme.of(ctx);
-        return StatefulBuilder(
-          builder: (ctx, setLocal) {
-            final problem = _inputProblem(
-              value: valueController.text,
-              label: labelController.text,
-            );
-            final valueRunes = valueController.text.trim().runes.length;
-            return AlertDialog(
-              constraints: Style.dialogFixedConstraints,
-              title: Text(existing == null ? '添加规则卡片' : '修改规则卡片'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    RadioGroup<RuleCardKind>(
-                      groupValue: kind,
-                      onChanged: (value) {
-                        if (value != null) {
-                          setLocal(() => kind = value);
-                        }
-                      },
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final option in RuleCardKind.values)
-                            RadioListTile<RuleCardKind>(
-                              key: ValueKey<String>(
-                                'contentGuardRulesKind-${option.name}',
-                              ),
-                              dense: true,
-                              value: option,
-                              title: Text(_kindLabel(option)),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      key: const Key('contentGuardRulesValueField'),
-                      controller: valueController,
-                      minLines: 1,
-                      maxLines: 3,
-                      onChanged: (_) => setLocal(() => touched = true),
-                      decoration: InputDecoration(
-                        labelText: '内容',
-                        border: const OutlineInputBorder(),
-                        hintText: kind == RuleCardKind.keyword
-                            ? '评论正文里包含这段文字就命中'
-                            : '作者的 uid（数字）',
-                        helperText: '$valueRunes/${RuleCard.maxValueRunes}',
-                        errorText: touched ? problem : null,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    RadioGroup<RuleCardAction>(
-                      groupValue: action,
-                      onChanged: (value) {
-                        if (value != null) {
-                          setLocal(() => action = value);
-                        }
-                      },
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final option in RuleCardAction.values)
-                            RadioListTile<RuleCardAction>(
-                              key: ValueKey<String>(
-                                'contentGuardRulesAction-${option.name}',
-                              ),
-                              dense: true,
-                              value: option,
-                              title: Text(_actionLabel(option)),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      key: const Key('contentGuardRulesLabelField'),
-                      controller: labelController,
-                      minLines: 1,
-                      maxLines: 2,
-                      onChanged: (_) => setLocal(() {}),
-                      decoration: InputDecoration(
-                        labelText: '备注（可选）',
-                        border: const OutlineInputBorder(),
-                        helperText: '最多 ${RuleCard.maxLabelRunes} 字，只用于显示',
-                        errorText:
-                            labelController.text.trim().runes.length >
-                                RuleCard.maxLabelRunes
-                            ? '备注最多 ${RuleCard.maxLabelRunes} 字'
-                            : null,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: Text(
-                    '取消',
-                    style: TextStyle(color: theme.colorScheme.outline),
-                  ),
-                ),
-                TextButton(
-                  key: const Key('contentGuardRulesSave'),
-                  onPressed: problem == null
-                      ? () => Navigator.pop(
-                          ctx,
-                          RuleCard(
-                            id: id,
-                            // 编辑时原样带过启用状态：改文本不是把它重新打开。
-                            enabled: existing?.enabled ?? true,
-                            kind: kind,
-                            value: valueController.text,
-                            action: action,
-                            label: labelController.text,
-                          ),
-                        )
-                      : null,
-                  child: const Text('保存'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (ctx) => _RuleCardFormDialog(id: id, existing: existing),
     );
-    await disposeAllAfterDialogExit(<TextEditingController>[
-      valueController,
-      labelController,
-    ]);
     if (card == null) {
       return;
     }
@@ -875,6 +523,398 @@ class _ContentGuardRulesPageState extends State<ContentGuardRulesPage> {
                 _buildFooter(theme),
               ],
             ),
+    );
+  }
+}
+
+/// 「用一句话生成候选」的对话框。
+///
+/// 独立 StatefulWidget 而不是 `StatefulBuilder`：输入框的
+/// [TextEditingController] 由本 State 持有，`dispose()` 在对话框真正被拆除时
+/// 调用。这样就不需要「pop 之后先等 300ms 退场动画再销毁控制器」的变通 ——
+/// 对话框还在退场时，State 仍活着，控制器也仍活着；State 销毁时，树里已经
+/// 没有 `TextField` 会再读它。
+class _RuleDraftDialog extends StatefulWidget {
+  const _RuleDraftDialog({required this.repository, required this.transport});
+
+  /// 生成时读当前卡片列表，用于告诉模型哪些规则已经存在。
+  final RuleCardRepository repository;
+
+  /// 一次性请求的发送口；测试从这里注入桩。
+  final RuleDraftTransport transport;
+
+  @override
+  State<_RuleDraftDialog> createState() => _RuleDraftDialogState();
+}
+
+class _RuleDraftDialogState extends State<_RuleDraftDialog> {
+  final TextEditingController _inputController = TextEditingController();
+  bool _generating = false;
+  // 不可重试的错误没有「重试」：同一个请求带着同一份设置必然同样失败。
+  bool _retryable = true;
+  String? _errorText;
+  RuleDraftResult? _result;
+  final Set<int> _selected = <int>{};
+
+  @override
+  void dispose() {
+    _inputController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _generate() async {
+    if (_generating) return;
+    final String preference = _inputController.text.trim();
+    if (preference.isEmpty) return;
+    setState(() {
+      _generating = true;
+      _errorText = null;
+    });
+    final List<RuleCard> existing = widget.repository.read().cards;
+    final String prompt = RuleDraftPrompt.buildPrompt(
+      preference: preference,
+      existing: existing,
+    );
+    try {
+      // 提示词、回答与候选都不进日志：三者都含用户自己写的那句话。
+      final String raw = await widget.transport.draftRules(prompt);
+      if (!mounted) return;
+      final RuleDraftResult decoded = RuleDraftResult.decode(
+        raw,
+        existing: existing,
+      );
+      setState(() {
+        _generating = false;
+        _retryable = true;
+        _result = decoded;
+        // 默认全选：候选来自用户刚写的那句话，逐条取消比逐条勾选
+        // 更接近「这些都是我要的，除了这一条」。
+        _selected
+          ..clear()
+          ..addAll(
+            List<int>.generate(decoded.candidates.length, (index) => index),
+          );
+      });
+    } on RuleDraftException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _generating = false;
+        _errorText = _draftErrorText(error);
+        _retryable = error.retryable;
+      });
+    } on Object {
+      // 契约上传输只抛 [RuleDraftException]；真漏出一种别的异常时，
+      // 也不能让它冒到页面之外变成一次没有解释的崩溃。
+      if (!mounted) return;
+      setState(() {
+        _generating = false;
+        _errorText = '生成失败';
+        _retryable = true;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final draft = _result;
+    final String? message = _errorText;
+    return AlertDialog(
+      constraints: Style.dialogFixedConstraints,
+      title: Text(draft == null ? '用一句话生成候选' : '候选规则'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (draft == null) ...[
+              TextField(
+                key: const Key('contentGuardRulesDraftInput'),
+                controller: _inputController,
+                minLines: 2,
+                maxLines: 4,
+                enabled: !_generating,
+                decoration: const InputDecoration(
+                  labelText: '你不想看到什么',
+                  border: OutlineInputBorder(),
+                  hintText: '例如：不想看剧透和引战的评论',
+                ),
+              ),
+              if (message != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  message,
+                  key: const Key('contentGuardRulesDraftError'),
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ],
+            ] else ...[
+              Text(
+                draft.rejectedCount > 0
+                    ? '识别出 ${draft.candidates.length} 条候选，'
+                          '${draft.rejectedCount} 条无法识别已跳过'
+                    : '识别出 ${draft.candidates.length} 条候选',
+                style: theme.textTheme.titleSmall,
+              ),
+              const SizedBox(height: 8),
+              if (draft.candidates.isEmpty)
+                Text(
+                  '没能从这句话里归纳出规则',
+                  style: TextStyle(color: theme.colorScheme.outline),
+                )
+              else
+                for (var index = 0; index < draft.candidates.length; index++)
+                  CheckboxListTile(
+                    key: ValueKey<String>('contentGuardRulesCandidate-$index'),
+                    dense: true,
+                    value: _selected.contains(index),
+                    onChanged: (value) => setState(() {
+                      if (value == true) {
+                        _selected.add(index);
+                      } else {
+                        _selected.remove(index);
+                      }
+                    }),
+                    title: Text(
+                      '${_kindLabel(draft.candidates[index].kind)} '
+                      '${draft.candidates[index].value}',
+                    ),
+                    subtitle: Text(
+                      _describeCandidate(draft.candidates[index]),
+                    ),
+                  ),
+            ],
+          ],
+        ),
+      ),
+      actions: draft == null
+          ? [
+              TextButton(
+                onPressed: _generating ? null : () => Navigator.pop(context),
+                child: Text(
+                  '取消',
+                  style: TextStyle(color: theme.colorScheme.outline),
+                ),
+              ),
+              // 不可重试的错误不给「重试」：同一个请求带着同一份设置必然
+              // 同样失败，摆一个必然失败的按钮只会让用户以为是自己没点对。
+              if (message != null && _retryable)
+                TextButton(
+                  key: const Key('contentGuardRulesDraftRetry'),
+                  onPressed: _generate,
+                  child: const Text('重试'),
+                ),
+              TextButton(
+                key: const Key('contentGuardRulesDraftGenerate'),
+                // generating 期间按钮连回调都不挂：这是「不允许重复提交」
+                // 唯一不需要靠额外状态位维持的写法。
+                onPressed: _generating ? null : _generate,
+                child: _generating
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('生成'),
+              ),
+            ]
+          : [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(
+                  '关闭',
+                  style: TextStyle(color: theme.colorScheme.outline),
+                ),
+              ),
+              if (draft.candidates.isNotEmpty)
+                TextButton(
+                  key: const Key('contentGuardRulesAccept'),
+                  onPressed: _selected.isEmpty
+                      ? null
+                      : () {
+                          final List<int> picked = _selected.toList()..sort();
+                          Navigator.pop(context, <RuleDraftCandidate>[
+                            for (final int index in picked)
+                              draft.candidates[index],
+                          ]);
+                        },
+                  child: Text('采纳选中的 ${_selected.length} 条'),
+                ),
+            ],
+    );
+  }
+}
+
+/// 候选的副标题：动作 + 可选理由，与列表行同一副口径。
+String _describeCandidate(RuleDraftCandidate candidate) {
+  final rationale = candidate.rationale;
+  return rationale == null
+      ? _actionLabel(candidate.action)
+      : '${_actionLabel(candidate.action)} · $rationale';
+}
+
+/// 添加 / 修改规则卡片的对话框。
+///
+/// 两个 [TextEditingController] 都归这个 State 所有，`dispose()` 自然释放；
+/// 不再需要在 `showDialog` 返回后 `await Future.delayed(300ms)`。
+class _RuleCardFormDialog extends StatefulWidget {
+  const _RuleCardFormDialog({required this.id, this.existing});
+
+  final String id;
+  final RuleCard? existing;
+
+  @override
+  State<_RuleCardFormDialog> createState() => _RuleCardFormDialogState();
+}
+
+class _RuleCardFormDialogState extends State<_RuleCardFormDialog> {
+  late final TextEditingController _valueController = TextEditingController(
+    text: widget.existing?.value ?? '',
+  );
+  late final TextEditingController _labelController = TextEditingController(
+    text: widget.existing?.label ?? '',
+  );
+  late RuleCardKind _kind = widget.existing?.kind ?? RuleCardKind.keyword;
+  late RuleCardAction _action =
+      widget.existing?.action ?? RuleCardAction.collapse;
+  // 刚打开的对话框不急着报「内容不能为空」：那会让一个还没输入的表单一开始
+  // 就是红字。用户动过之后（或内容超长）才提示，确定按钮则始终跟着校验走。
+  bool _touched = false;
+
+  @override
+  void dispose() {
+    _valueController.dispose();
+    _labelController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final existing = widget.existing;
+    final String? problem = _inputProblem(
+      value: _valueController.text,
+      label: _labelController.text,
+    );
+    final int valueRunes = _valueController.text.trim().runes.length;
+    return AlertDialog(
+      constraints: Style.dialogFixedConstraints,
+      title: Text(existing == null ? '添加规则卡片' : '修改规则卡片'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            RadioGroup<RuleCardKind>(
+              groupValue: _kind,
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => _kind = value);
+                }
+              },
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final option in RuleCardKind.values)
+                    RadioListTile<RuleCardKind>(
+                      key: ValueKey<String>(
+                        'contentGuardRulesKind-${option.name}',
+                      ),
+                      dense: true,
+                      value: option,
+                      title: Text(_kindLabel(option)),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('contentGuardRulesValueField'),
+              controller: _valueController,
+              minLines: 1,
+              maxLines: 3,
+              onChanged: (_) => setState(() => _touched = true),
+              decoration: InputDecoration(
+                labelText: '内容',
+                border: const OutlineInputBorder(),
+                hintText: _kind == RuleCardKind.keyword
+                    ? '评论正文里包含这段文字就命中'
+                    : '作者的 uid（数字）',
+                helperText: '$valueRunes/${RuleCard.maxValueRunes}',
+                errorText: _touched ? problem : null,
+              ),
+            ),
+            const SizedBox(height: 12),
+            RadioGroup<RuleCardAction>(
+              groupValue: _action,
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => _action = value);
+                }
+              },
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final option in RuleCardAction.values)
+                    RadioListTile<RuleCardAction>(
+                      key: ValueKey<String>(
+                        'contentGuardRulesAction-${option.name}',
+                      ),
+                      dense: true,
+                      value: option,
+                      title: Text(_actionLabel(option)),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('contentGuardRulesLabelField'),
+              controller: _labelController,
+              minLines: 1,
+              maxLines: 2,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: '备注（可选）',
+                border: const OutlineInputBorder(),
+                helperText: '最多 ${RuleCard.maxLabelRunes} 字，只用于显示',
+                errorText:
+                    _labelController.text.trim().runes.length >
+                        RuleCard.maxLabelRunes
+                    ? '备注最多 ${RuleCard.maxLabelRunes} 字'
+                    : null,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(
+            '取消',
+            style: TextStyle(color: theme.colorScheme.outline),
+          ),
+        ),
+        TextButton(
+          key: const Key('contentGuardRulesSave'),
+          onPressed: problem == null
+              ? () => Navigator.pop(
+                  context,
+                  RuleCard(
+                    id: widget.id,
+                    // 编辑时原样带过启用状态：改文本不是把它重新打开。
+                    enabled: existing?.enabled ?? true,
+                    kind: _kind,
+                    value: _valueController.text,
+                    action: _action,
+                    label: _labelController.text,
+                  ),
+                )
+              : null,
+          child: const Text('保存'),
+        ),
+      ],
     );
   }
 }

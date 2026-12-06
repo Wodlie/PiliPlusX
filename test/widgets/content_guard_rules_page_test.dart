@@ -74,9 +74,8 @@ void _useTallSurface(WidgetTester tester) {
 /// hive_ce `syncWrite` 先 await 上一笔写、而上一笔的续体被冻结在 fake zone 里
 /// 的那种死等。此前这处用 `runAsync` + 真实 Hive，正是 10 分钟挂死的来源。
 Future<void> _flushShort(WidgetTester tester) async {
-  // 页面在 `showDialog` 返回后要等退出过渡走完（300ms）才销毁对话框用过的
-  // `TextEditingController`，所以这里必须把那段真实时间推过去；少推一次，
-  // 对话框退场到一半重建时就会读一个已销毁的控制器。
+  // 对话框的入场/退场过渡约 300ms；控制器由独立 StatefulWidget 的 State
+  // 持有，在对话框真正拆除时释放，所以这里只需要把过渡推完。
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 350));
   await tester.pump(const Duration(milliseconds: 350));
@@ -576,6 +575,23 @@ void main() {
       await setAll();
       expect(contentGuardRuleDraftTransport(), isNotNull);
 
+      // 端点安全边界与视频评论控制器同一套：公网明文 http 不建传输，
+      // 本机/私网明文放行。
+      await GStorage.setting.put(
+        SettingBoxKey.contentGuardAiEndpoint,
+        'http://example.com/v1/chat/completions',
+      );
+      expect(contentGuardRuleDraftTransport(), isNull);
+      await GStorage.setting.put(
+        SettingBoxKey.contentGuardAiEndpoint,
+        'http://127.0.0.1:11434/v1/chat/completions',
+      );
+      expect(contentGuardRuleDraftTransport(), isNotNull);
+      await GStorage.setting.put(
+        SettingBoxKey.contentGuardAiEndpoint,
+        'https://example.invalid/v1/chat/completions',
+      );
+
       // 开关关掉。
       await GStorage.setting.put(SettingBoxKey.contentGuardAiEnabled, false);
       expect(contentGuardRuleDraftTransport(), isNull);
@@ -626,7 +642,7 @@ void main() {
     expect(find.byKey(const Key('contentGuardRulesDraftInput')), findsNothing);
     expect(find.byType(AlertDialog), findsNothing);
     expect(
-      find.text('请先在「AI 判定服务配置」里填写端点、模型与 Key'),
+      find.text(contentGuardAiUnconfiguredHint),
       findsOneWidget,
     );
 
@@ -634,7 +650,7 @@ void main() {
     // 用例在拆树时失败，这一条同时把两件事一起验了。
     await _flushRealAsync(tester);
     expect(
-      find.text('请先在「AI 判定服务配置」里填写端点、模型与 Key'),
+      find.text(contentGuardAiUnconfiguredHint),
       findsNothing,
     );
     await _settleTimers(tester);

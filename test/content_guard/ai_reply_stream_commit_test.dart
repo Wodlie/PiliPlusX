@@ -1130,10 +1130,14 @@ void main() {
       stance!.runes.length,
       lessThanOrEqualTo(AiBatchRequest.stanceMaxLength),
     );
-    // Both sentences survive: the summary is the profile's whole stance, so the
-    // weaker atom is not dropped by a length cut that never had to happen.
-    expect(stance, contains('讨厌剧透'));
-    expect(stance, contains('喜欢硬核攻略'));
+    // Both sentences survive, each with its own explicit polarity prefix: the
+    // weaker atom is not dropped by a length cut that never had to happen, and
+    // a short sentence cannot lose its direction on the way to the model.
+    expect(stance, contains('${ProfileRepository.againstPrefix}讨厌剧透'));
+    expect(
+      stance,
+      contains('${ProfileRepository.inFavorPrefix}喜欢硬核攻略'),
+    );
   });
 
   test('batch_omits_stance_when_the_profile_is_empty', () async {

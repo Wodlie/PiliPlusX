@@ -261,6 +261,122 @@ void main() {
     );
   });
 
+  group('endpoint safety boundary', () {
+    test('public_plaintext_http_is_rejected', () {
+      // The payload is a comment body: over public plaintext HTTP every judged
+      // comment would travel in clear text.
+      for (final String raw in <String>[
+        'http://example.com/v1/chat/completions',
+        'http://8.8.8.8/v1/chat/completions',
+        'http://172.15.0.1/v1',
+        'http://172.32.0.1/v1',
+        'http://192.169.0.1/v1',
+        'http://[fe00::1]/v1',
+        'http://[fec0::1]/v1',
+        'http://example.com.local.evil/v1',
+        'http://localhost@evil.com/v1',
+        'http://127.0.0.1.example.com/v1',
+      ]) {
+        expect(
+          validateContentGuardAiEndpoint(raw),
+          contentGuardAiPublicHttpMessage,
+          reason: raw,
+        );
+        expect(isValidContentGuardAiEndpoint(raw), isFalse, reason: raw);
+      }
+    });
+
+    test('loopback_and_private_plaintext_http_is_allowed', () {
+      /// Every exact boundary required by the rule: loopback 127/8, RFC 1918,
+      /// IPv6 loopback / unique-local / link-local, and `.local` names.
+      for (final String raw in <String>[
+        'http://localhost/v1/chat/completions',
+        'http://LOCALHOST:11434/v1',
+        'http://127.0.0.1:11434/v1',
+        'http://127.42.0.9/v1',
+        'http://10.1.2.3/v1',
+        'http://172.16.0.1/v1',
+        'http://172.31.255.254/v1',
+        'http://192.168.1.20/v1',
+        'http://[::1]:11434/v1',
+        'http://[fc00::1]/v1',
+        'http://[fdff::1]/v1',
+        'http://[fe80::1]/v1',
+        'http://[febf::1]/v1',
+        'http://my-box.local/v1',
+      ]) {
+        expect(validateContentGuardAiEndpoint(raw), isNull, reason: raw);
+        expect(isValidContentGuardAiEndpoint(raw), isTrue, reason: raw);
+      }
+    });
+
+    test('https_is_allowed_for_any_host', () {
+      for (final String raw in <String>[
+        'https://example.com/v1/chat/completions',
+        'https://8.8.8.8/v1',
+        'https://localhost:11434/v1',
+        'HTTPS://Example.COM/v1',
+      ]) {
+        expect(validateContentGuardAiEndpoint(raw), isNull, reason: raw);
+        expect(isValidContentGuardAiEndpoint(raw), isTrue, reason: raw);
+      }
+    });
+
+    test('non_http_schemes_are_rejected', () {
+      for (final String raw in <String>[
+        'ftp://localhost/v1',
+        'ws://localhost:11434/v1',
+        'file:///tmp/chat',
+        'javascript:alert(1)',
+      ]) {
+        expect(
+          validateContentGuardAiEndpoint(raw),
+          contentGuardAiEndpointSchemeMessage,
+          reason: raw,
+        );
+        expect(isValidContentGuardAiEndpoint(raw), isFalse, reason: raw);
+      }
+    });
+
+    test('blank_and_malformed_values_are_rejected', () {
+      expect(
+        validateContentGuardAiEndpoint(''),
+        contentGuardAiEndpointEmptyMessage,
+      );
+      expect(
+        validateContentGuardAiEndpoint('   '),
+        contentGuardAiEndpointEmptyMessage,
+      );
+      for (final String raw in <String>[
+        'example.com/v1',
+        'not a url',
+        'http://',
+        '://',
+      ]) {
+        expect(isValidContentGuardAiEndpoint(raw), isFalse, reason: raw);
+      }
+    });
+  });
+
+  test('public_plaintext_endpoint_closes_the_video_transport', () async {
+    await _setAiSettings(
+      endpoint: 'http://example.com/v1/chat/completions',
+    );
+    final controller = _bind('unsafe-public-http');
+    expect(controller.aiVerdictTransport, isNull);
+    expect(controller.aiGuardEnabled, isFalse);
+  });
+
+  test('private_plaintext_endpoint_builds_the_video_transport', () async {
+    const String privateEndpoint = 'http://127.0.0.1:11434/v1/chat/completions';
+    await _setAiSettings(endpoint: privateEndpoint);
+    final controller = _bind('private-http');
+    final transport = controller.aiVerdictTransport;
+    expect(transport, isA<ContentGuardAiProvider>());
+    expect(controller.aiGuardEnabled, isTrue);
+    expect((transport! as ContentGuardAiProvider).endpoint, privateEndpoint);
+  });
+
   group('credential gate and Authorization header', () {
     test('no_key_without_the_declaration_is_not_ready', () {
       // Acceptance 1, pinned as the default: keyless alone is not a strategy.

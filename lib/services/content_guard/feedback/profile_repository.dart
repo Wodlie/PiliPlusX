@@ -85,6 +85,22 @@ final class ProfileRepository {
   /// Separator between two sentences of [stanceSummary].
   static const String summarySeparator = '；';
 
+  /// Prefix attached to an [ProfilePolarity.against] sentence.
+  ///
+  /// A short atom such as "剧透" states no direction by itself; concatenating it
+  /// bare into a model prompt would let the reader's dislike read as a
+  /// preference. The prefix carries that direction explicitly.
+  static const String againstPrefix = '不想要：';
+
+  /// Prefix attached to an [ProfilePolarity.inFavor] sentence.
+  static const String inFavorPrefix = '偏好：';
+
+  /// Prefix for one atom's polarity.
+  static String prefixOf(ProfilePolarity polarity) => switch (polarity) {
+    ProfilePolarity.against => againstPrefix,
+    ProfilePolarity.inFavor => inFavorPrefix,
+  };
+
   /// Storage domain this repository owns.
   static const String domain = ContentGuardStorageKeys.profiles;
 
@@ -309,7 +325,12 @@ final class ProfileRepository {
   /// Concatenates the strongest enabled sentences with [summarySeparator] and
   /// stops **before** the sentence that would exceed [maxRunes]: half a
   /// sentence reads as a different stance, which is worse than a shorter
-  /// summary. Length is counted in runes, separators included.
+  /// summary. Length is counted in runes, separators and each sentence's
+  /// polarity prefix included.
+  ///
+  /// Every sentence is prefixed with its direction (see [prefixOf]): a short
+  /// atom like "剧透" must not lose the sign that makes it a dislike rather than
+  /// a preference when it reaches a model prompt.
   ///
   /// This describes stance only. It makes no judgement about whether an atom
   /// could become a block rule — that is a later slice's business, and a
@@ -325,7 +346,8 @@ final class ProfileRepository {
     final buffer = StringBuffer();
     var written = 0;
     for (final atom in ordered) {
-      final int textLength = atom.text.runes.length;
+      final String prefix = prefixOf(atom.polarity);
+      final int textLength = prefix.runes.length + atom.text.runes.length;
       final int separatorCost = buffer.isEmpty
           ? 0
           : summarySeparator.runes.length;
@@ -335,6 +357,7 @@ final class ProfileRepository {
       if (separatorCost > 0) {
         buffer.write(summarySeparator);
       }
+      buffer.write(prefix);
       buffer.write(atom.text);
       written += separatorCost + textLength;
     }

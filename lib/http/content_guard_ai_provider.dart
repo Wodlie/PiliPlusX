@@ -67,6 +67,112 @@ bool contentGuardAiCredentialReady(
   return allowNoKey;
 }
 
+/// Validation reason for a blank AI endpoint.
+const String contentGuardAiEndpointEmptyMessage = '端点不能为空';
+
+/// Validation reason for a value that is not an `http(s)` URL at all.
+const String contentGuardAiEndpointSchemeMessage = '仅支持 http:// 或 https:// 端点';
+
+/// Validation reason for an `http(s)` URL without a host.
+const String contentGuardAiEndpointHostMessage = '端点缺少主机名';
+
+/// Validation reason for a public plaintext endpoint, which would carry comment
+/// bodies in clear text.
+const String contentGuardAiPublicHttpMessage = '公网 http:// 端点不安全，请改用 https://';
+
+/// Validates a user-entered AI endpoint before it is stored or used.
+///
+/// The comment body is the payload, so a plaintext `http://` URL is only
+/// acceptable when it cannot leave the local network: loopback, RFC 1918,
+/// IPv6 unique-local / link-local, or a `.local` name. A public `http://`
+/// endpoint would put every judged comment on the wire in clear text, and any
+/// non-`http(s)` scheme is not an OpenAI-compatible chat endpoint at all.
+///
+/// Returns a user-facing Chinese reason, or null for an acceptable endpoint.
+/// An empty value is an error here; the settings dialog treats a blank field as
+/// "unconfigured" and deliberately skips this call, while both transport gates
+/// reject it before reaching here.
+String? validateContentGuardAiEndpoint(String raw) {
+  final String trimmed = raw.trim();
+  if (trimmed.isEmpty) {
+    return contentGuardAiEndpointEmptyMessage;
+  }
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri == null || !uri.hasScheme) {
+    return contentGuardAiEndpointSchemeMessage;
+  }
+  final String scheme = uri.scheme.toLowerCase();
+  if (scheme != 'http' && scheme != 'https') {
+    return contentGuardAiEndpointSchemeMessage;
+  }
+  if (uri.host.isEmpty) {
+    return contentGuardAiEndpointHostMessage;
+  }
+  if (scheme == 'http' && !_isLocalOrPrivateHost(uri.host)) {
+    return contentGuardAiPublicHttpMessage;
+  }
+  return null;
+}
+
+/// Whether [raw] is a usable, safe AI endpoint.
+///
+/// Empty is not usable: callers that have not configured the feature yet must
+/// keep the transport gate closed.
+bool isValidContentGuardAiEndpoint(String raw) =>
+    validateContentGuardAiEndpoint(raw) == null;
+
+/// Whether [host] is a loopback/private/link-local address or a `.local` name.
+///
+/// Hand-parsed instead of resolved: DNS is not part of validation, and a name
+/// that only *resolves* to a private address must not be treated as private
+/// here. `Uri.host` has already stripped brackets and lowercased the value.
+bool _isLocalOrPrivateHost(String host) {
+  final String normalized = host.toLowerCase();
+  if (normalized.isEmpty) return false;
+  if (normalized == 'localhost' || normalized == '::1') return true;
+  if (normalized.endsWith('.local')) return true;
+  return _isPrivateIpv4(normalized) || _isPrivateIpv6(normalized);
+}
+
+/// RFC 1918 plus the whole 127.0.0.0/8 loopback block.
+bool _isPrivateIpv4(String host) {
+  final List<String> parts = host.split('.');
+  if (parts.length != 4) return false;
+  final List<int> octets = <int>[];
+  for (final String part in parts) {
+    if (part.isEmpty || part.length > 3) return false;
+    final int? octet = int.tryParse(part);
+    if (octet == null || octet < 0 || octet > 255) return false;
+    // Reject a leading zero spelling such as `010.0.0.1`: it is ambiguous and
+    // some resolvers read it as octal, which is not a host shape worth trusting.
+    if (part.length > 1 && part.startsWith('0')) return false;
+    octets.add(octet);
+  }
+  final int first = octets[0];
+  final int second = octets[1];
+  if (first == 127) return true;
+  if (first == 10) return true;
+  if (first == 172 && second >= 16 && second <= 31) return true;
+  if (first == 192 && second == 168) return true;
+  return false;
+}
+
+/// IPv6 unique-local `fc00::/7` and link-local `fe80::/10`.
+bool _isPrivateIpv6(String host) {
+  if (host == '::1') return true;
+  // IPv6 addresses are written as hextets; the leading one decides both ranges.
+  // Hosts with a leading `::` have an empty first token and are not in either
+  // range (other than ::1, handled above).
+  final List<String> tokens = host.split(':');
+  final String first = tokens.first;
+  if (first.isEmpty) return false;
+  final int? value = int.tryParse(first, radix: 16);
+  if (value == null || value > 0xffff) return false;
+  if ((value & 0xfe00) == 0xfc00) return true;
+  if ((value & 0xffc0) == 0xfe80) return true;
+  return false;
+}
+
 /// The request headers this provider sends: `Bearer <key>` when a key was
 /// configured and **nothing** when the user declared the endpoint as needing no
 /// auth.
@@ -240,16 +346,19 @@ final class ContentGuardAiProvider
           finishWithFailure('empty_body');
           return;
         }
-        bodySubscription = body.stream.cast<List<int>>().transform(
-          utf8.decoder,
-        ).listen(
-          onText,
-          onError: (Object _) {
-            finishWithFailure('stream_error');
-          },
-          onDone: finish,
-          cancelOnError: true,
-        );
+        bodySubscription = body.stream
+            .cast<List<int>>()
+            .transform(
+              utf8.decoder,
+            )
+            .listen(
+              onText,
+              onError: (Object _) {
+                finishWithFailure('stream_error');
+              },
+              onDone: finish,
+              cancelOnError: true,
+            );
       } on Object {
         finishWithFailure('connection');
       }

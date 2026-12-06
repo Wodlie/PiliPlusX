@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:PiliPlus/http/content_guard_ai_provider.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/pages/setting/models/block_filter_settings.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
@@ -477,6 +478,123 @@ void main() {
     );
     expect(Pref.contentGuardAiAllowNoKey, isTrue);
 
+    await _settleTimers(tester);
+  });
+
+  testWidgets('key_hint_follows_the_no_auth_declaration', (tester) async {
+    _useTallSurface(tester);
+    await _resetState(tester);
+
+    await tester.pumpWidget(
+      _host(_normalModelByTitle(_credentialTitle).widget),
+    );
+    await tester.pump();
+    await _openCredentialDialog(tester);
+
+    // 没有已存密钥、开关关闭：留空不是一种凭据策略。
+    expect(
+      _textFieldOf(tester, _keyField).decoration!.hintText,
+      '需填写 API 密钥',
+    );
+
+    await tester.tap(find.byKey(_allowNoKeySwitch));
+    await tester.pump();
+    expect(
+      _textFieldOf(tester, _keyField).decoration!.hintText,
+      '无需鉴权，留空即可',
+    );
+
+    // 开关关回去，hint 必须跟着回去，而不是停留在上一种状态。
+    await tester.tap(find.byKey(_allowNoKeySwitch));
+    await tester.pump();
+    expect(
+      _textFieldOf(tester, _keyField).decoration!.hintText,
+      '需填写 API 密钥',
+    );
+
+    // 未保存即取消：两个开关值都不该落库。
+    await tester.tap(find.text('取消'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(
+      GStorage.setting.get(SettingBoxKey.contentGuardAiAllowNoKey),
+      isNull,
+    );
+
+    await _settleTimers(tester);
+  });
+
+  testWidgets('unsafe_public_http_endpoint_is_rejected_by_the_dialog', (
+    tester,
+  ) async {
+    _useTallSurface(tester);
+    await _resetState(tester);
+
+    await tester.pumpWidget(
+      _host(_normalModelByTitle(_credentialTitle).widget),
+    );
+    await tester.pump();
+    await _openCredentialDialog(tester);
+
+    await tester.enterText(
+      find.byKey(_endpointField),
+      'http://example.com/v1/chat/completions',
+    );
+    await tester.enterText(find.byKey(_modelField), 'public-model');
+    await tester.tap(find.byKey(_saveButton));
+    await tester.pump();
+
+    // 保存被拦在对话框里：错误文案明确，三项都没有落库。
+    expect(find.byKey(_saveButton), findsOneWidget);
+    expect(find.text(contentGuardAiPublicHttpMessage), findsOneWidget);
+    expect(Pref.contentGuardAiEndpoint, isEmpty);
+    expect(GStorage.setting.get(SettingBoxKey.contentGuardAiEndpoint), isNull);
+    expect(GStorage.setting.get(SettingBoxKey.contentGuardAiModel), isNull);
+
+    // 改成私网明文端点后同一次打开即可保存：边界放行的是地址，不是协议。
+    const String privateEndpoint = 'http://127.0.0.1:11434/v1/chat/completions';
+    await tester.enterText(find.byKey(_endpointField), privateEndpoint);
+    await tester.pump();
+    expect(find.text(contentGuardAiPublicHttpMessage), findsNothing);
+    await tester.tap(find.byKey(_saveButton));
+    await _flushRealAsync(tester);
+
+    expect(Pref.contentGuardAiEndpoint, privateEndpoint);
+    expect(Pref.contentGuardAiModel, 'public-model');
+    expect(find.byKey(_saveButton), findsNothing);
+
+    await _settleTimers(tester);
+  });
+
+  testWidgets('unsafe_non_http_endpoint_is_rejected_by_the_dialog', (
+    tester,
+  ) async {
+    _useTallSurface(tester);
+    await _resetState(tester);
+
+    await tester.pumpWidget(
+      _host(_normalModelByTitle(_credentialTitle).widget),
+    );
+    await tester.pump();
+    await _openCredentialDialog(tester);
+
+    await tester.enterText(
+      find.byKey(_endpointField),
+      'ftp://localhost/v1/chat/completions',
+    );
+    await tester.tap(find.byKey(_saveButton));
+    await tester.pump();
+
+    expect(find.byKey(_saveButton), findsOneWidget);
+    expect(
+      find.text(contentGuardAiEndpointSchemeMessage),
+      findsOneWidget,
+    );
+    expect(GStorage.setting.get(SettingBoxKey.contentGuardAiEndpoint), isNull);
+
+    await tester.tap(find.text('取消'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     await _settleTimers(tester);
   });
 

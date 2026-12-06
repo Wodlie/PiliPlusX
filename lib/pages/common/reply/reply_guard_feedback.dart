@@ -25,6 +25,16 @@ import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 
+/// The one sentence both AI entry points show when the configuration gate is
+/// closed.
+///
+/// It names the endpoint and model because those are the two values every
+/// caller needs, and then admits both credential strategies instead of saying
+/// "Key" only: a keyless local endpoint is a valid configuration. Keeping it
+/// here means the rules page and the profile page cannot drift apart.
+const String contentGuardAiUnconfiguredHint =
+    '请先在「AI 判定服务配置」里配置端点与模型（以及密钥，或开启端点无需鉴权）';
+
 /// Feedback recorder of [account], or null when nothing may be written.
 ///
 /// Null means "guard degraded": either the box never opened, or the account has
@@ -103,6 +113,9 @@ RuleDraftTransport? contentGuardRuleDraftTransport() {
   final endpoint = Pref.contentGuardAiEndpoint;
   final model = Pref.contentGuardAiModel;
   if (endpoint.isEmpty || model.isEmpty) return null;
+  // Same boundary as the reply controller: a public plaintext endpoint is not
+  // a usable destination, even when it was stored by an older build.
+  if (!isValidContentGuardAiEndpoint(endpoint)) return null;
   final store = _storeOfGuard();
   if (store == null) return null;
   // The key lives in the dedicated ContentGuard box, not in `Pref`: that box is

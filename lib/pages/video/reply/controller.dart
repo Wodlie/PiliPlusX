@@ -199,6 +199,13 @@ class VideoReplyController extends RootReplyController
     if (!Pref.contentGuardAiEnabled || endpoint.isEmpty || model.isEmpty) {
       return null;
     }
+    // A destination that would put the comment body in clear text over the
+    // public internet is not a configured destination. The settings dialog
+    // already refuses to save one; this second check exists for values written
+    // before that rule, or restored from a backup.
+    if (!isValidContentGuardAiEndpoint(endpoint)) {
+      return null;
+    }
     if (box == null) return null;
     // The key lives in the dedicated ContentGuard box, not in `Pref`: that box
     // is outside `exportAllSettings`, so a WebDAV backup cannot carry it off
