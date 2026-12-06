@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:PiliPlus/http/init.dart';
+import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/pages/common/reply/reply_guard_feedback.dart';
 import 'package:PiliPlus/pages/setting/pages/content_guard_profile.dart';
 import 'package:PiliPlus/services/content_guard/feedback/feedback_event.dart';
@@ -10,13 +11,13 @@ import 'package:PiliPlus/services/content_guard/feedback/feedback_recorder.dart'
 import 'package:PiliPlus/services/content_guard/feedback/profile_atom.dart';
 import 'package:PiliPlus/services/content_guard/feedback/profile_repository.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_draft_transport.dart';
-import 'package:PiliPlus/models/common/account_type.dart';
-import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/services/content_guard/storage/key_value_store.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/accounts/account_health.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,20 +26,57 @@ import 'package:material_ui/material_ui.dart';
 /// 立场画像页：列表、启停、删单条、清空、改文本、手动添加、从反馈提炼，以及
 /// box 打不开时的降级。
 ///
-/// 全部走真实的 Hive box（临时目录）而不是内存 fake：页面本身的输入就是
-/// `contentGuardProfileRepository(Accounts.main)`，换成 fake 就等于把「读的是哪个
-/// box、哪个账号 scope」一起替换掉了。
+/// 存储走内存实现，经页面自己的注入口传进去（`ContentGuardProfilePage.store`）。
+/// 页面从真实 box 读写的版本会让每个「点一下 → 页面异步写盘 → 断言」的用例都要
+/// 在 fake-async zone 与真实事件循环之间来回切换；hive_ce 的写是串行的，切换顺
+/// 序一旦错位就静默死等，表现为 10 分钟超时。注入 store 之后这条路径根本不存在。
+///
+/// 账号 scope 仍是真实解析（`Accounts.main`），所以作用域语义没有被替换掉 ——
+/// 这也正是注入口只替换「数据存在哪」这一层的意思。
 
-/// 被测页面用的同一个入口。每次现取：仓库是 box 上的薄壳。
+/// 一个进程内的 [KeyValueStore]：行为与 box 一致，只是不落盘。
+final class _MemStore implements KeyValueStore {
+  final Map<String, Object?> values = <String, Object?>{};
+
+  @override
+  Object? get(String key) => values[key];
+
+  @override
+  Future<void> put(String key, Object? value) async {
+    values[key] = value;
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    values.remove(key);
+  }
+
+  @override
+  Iterable<String> keys() => values.keys.toList();
+
+  @override
+  bool containsKey(String key) => values.containsKey(key);
+}
+
+/// 本文件共享的存储。每个用例前清空，等价于原来的「临时 box 每次重建」。
+final _MemStore _store = _MemStore();
+
+/// 被测页面用的同一个入口，喂的是上面那个内存 store。
 ProfileRepository _repo() {
-  final repository = contentGuardProfileRepository(Accounts.main);
-  expect(repository, isNotNull, reason: '临时 box 已打开，仓库不该为空');
+  final repository = contentGuardProfileRepository(
+    Accounts.main,
+    injectedStore: _store,
+  );
+  expect(repository, isNotNull, reason: '账号有 scope，仓库不该为空');
   return repository!;
 }
 
 FeedbackRecorder _recorder() {
-  final recorder = contentGuardFeedbackRecorder(Accounts.main);
-  expect(recorder, isNotNull, reason: '临时 box 已打开，账本不该为空');
+  final recorder = contentGuardFeedbackRecorder(
+    Accounts.main,
+    injectedStore: _store,
+  );
+  expect(recorder, isNotNull, reason: '账号有 scope，账本不该为空');
   return recorder!;
 }
 
@@ -65,38 +103,14 @@ void _useTallSurface(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
-/// 给真实事件循环一次时间片，再把这个用例 fake-async 里的微任务推完。
+/// 把点击回调排下的微任务推完。
 ///
-/// 点击回调发起的 Hive 写分两段：先在内存 keystore 里同步生效，再 await 真实
-/// 文件 I/O。第二段的续体排在本用例的 fake-async zone 里，只有 `pump()` 能推进；
-/// 真实 I/O 本身只在 `runAsync()` 开着的时间片里跑。所以两者必须交替。
-///
-/// 顺序不能反。进了真实 zone 就没有 pump 了，而 hive_ce 的
-/// `ReadWriteSync.syncWrite` 会先 await 上一笔写的 completer：box 的写队列里
-/// 只要还压着一笔「fake zone 发起、续体没跑完」的写，真实 zone 里发出的下一笔就
-/// 永远等不到它——整个用例挂死到 dart_test 的 10 分钟上限，随后同一文件里每个用例
-/// 都撞上 `Reentrant call to runAsync() denied`。
-Future<void> _settleWrites(WidgetTester tester) async {
-  for (var i = 0; i < 2; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
-    await tester.pump();
-  }
-}
-
-/// 在真实事件循环里跑一次真实 I/O：widget 测试体处于 fake-async，
-/// 直接 await 一次 Hive 读写会把用例挂住。
-///
-/// 进真实 zone 之前先把上一笔遗留的写推完，理由见 [_settleWrites]。
-Future<void> _real(WidgetTester tester, Future<void> Function() body) async {
-  await _settleWrites(tester);
-  await tester.runAsync(body);
-}
-
-/// 让写盘跑完再把结果 pump 回界面。
+/// store 是内存实现，写不经过任何真实 I/O，所以这里只需要 `pump`：不再有
+/// 「在 fake-async zone 与真实事件循环之间来回切换」这一步，也就没有
+/// hive_ce `syncWrite` 先 await 上一笔写、而上一笔的续体被冻结在 fake zone 里
+/// 的那种死等。此前这处用 `runAsync`，正是 10 分钟挂死的来源。
 Future<void> _flushShort(WidgetTester tester) async {
-  await _settleWrites(tester);
+  await tester.pump();
   // 对话框的退场动画走完，否则「对话框已关」的断言会撞上还在树上的旧面板。
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pump(const Duration(milliseconds: 300));
@@ -111,17 +125,18 @@ Future<void> _flushRealAsync(WidgetTester tester) async {
 }
 
 Future<void> _settleTimers(WidgetTester tester) async {
-  // 拆树前把写队列推干净：留下半笔写会毒化这个 box，后面的用例全都挂死。
-  await _settleWrites(tester);
   await tester.pumpWidget(const SizedBox.shrink());
   await tester.pump(const Duration(seconds: 5));
 }
 
-/// 直接写仓库，跟 2B 的产物同一条路径（页面之后再从 box 读回来）。
+/// 直接写仓库，跟 2B 的产物同一条路径（页面之后再从 store 读回来）。
+///
+/// 内存 store 的读写都是同步兑现的，所以不需要 `runAsync`；保留这个签名是为了
+/// 让调用点读起来仍有「先准备好数据，再挂页面」的顺序。
 Future<void> _seed(
   WidgetTester tester,
   List<(String, ProfilePolarity, FeedbackKind)> entries,
-) => _real(tester, () async {
+) async {
   final repository = _repo();
   for (final entry in entries) {
     await repository.add(
@@ -130,7 +145,13 @@ Future<void> _seed(
       sourceKind: entry.$3,
     );
   }
-});
+}
+
+/// 跑一段仓库操作。
+///
+/// 内存 store 不需要真实事件循环，所以这里只 await；保留这个名字是因为调用点
+/// 表达的是「先改存储，再断言界面」这一顺序，而不是「需要 runAsync」。
+Future<void> _real(WidgetTester tester, Future<void> Function() body) => body();
 
 /// 直接写账本，页面之后再从 box 读到同一批事件。
 Future<void> _seedEvents(
@@ -223,7 +244,9 @@ const String _twoCandidateAnswer =
 
 Future<void> _pumpPage(WidgetTester tester, {RuleDraftTransport? transport}) =>
     tester.pumpWidget(
-      _host(ContentGuardProfilePage(draftTransport: transport)),
+      _host(
+        ContentGuardProfilePage(draftTransport: transport, store: _store),
+      ),
     );
 
 Switch _rowSwitch(WidgetTester tester, String id) => tester.widget<Switch>(
@@ -287,11 +310,12 @@ void main() {
     }
   });
 
-  /// 每个用例都从空画像、空账本开始：所有用例共用同一个 guest 持久 bucket。
-  Future<void> resetAll(WidgetTester tester) => _real(tester, () async {
+  /// 每个用例都从空画像、空账本开始：所有用例共用同一个内存 store。
+  Future<void> resetAll(WidgetTester tester) async {
+    _store.values.clear();
     await _repo().clear();
     await _recorder().clear();
-  });
+  }
 
   /// 干净的门禁状态：三项设置键与密钥都清空，等于「用户从没配过 AI」。
   Future<void> resetAi(WidgetTester tester) => _real(tester, () async {
