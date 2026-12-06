@@ -213,9 +213,10 @@ class VideoReplyController extends RootReplyController
     }
     // allowNoKey is part of the cache key so the instance handed back declares
     // the strategy the settings hold right now (the field is public, and the
-    // wiring test pins it). It is not what decides the Authorization header -
-    // that follows the key alone (see contentGuardAiHeaders), so with a key
-    // present the declaration changes nothing about what gets sent.
+    // wiring test pins it). It also decides whether the Authorization header is
+    // sent: when the user declares the endpoint as needing no auth, even a key
+    // left over from an old cloud endpoint is withheld (see
+    // contentGuardAiHeaders).
     //
     // In the empty-key case the component carries no information: allowNoKey
     // false returns null above - nothing built, nothing cached - so that state

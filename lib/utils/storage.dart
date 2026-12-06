@@ -31,7 +31,7 @@ abstract final class GStorage {
   /// opened may only cost the feature — never the launch. Callers treat null as
   /// "guard unavailable" and fall back to the pre-ContentGuard static path.
   static Box<dynamic>? contentGuard;
-  static late final Box<dynamic> setting;
+  static late Box<dynamic> setting;
   static late final Box<dynamic> video;
   static late final Box<int> watchProgress;
   static late final Box<Uint8List>? reply;

@@ -481,6 +481,15 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     // A rebuild here means another account or another list revision: the batch
     // in flight judged rows of the previous one.
     _cancelAiSubscription();
+    // The rebuilt pipeline restarts generation at 0, so its first commit mints
+    // generation 1 - the same number the previous list may already have spent.
+    // The budget and the per-row marks are both keyed by that number, so they
+    // must start over with the new pipeline or the new list would look already
+    // sent (and, once the old budget was spent, would never send again).
+    _aiBudgetGeneration = -1;
+    _aiRowsBudget = 0;
+    _aiRowsSent = 0;
+    _guardAiScheduledVersions.clear();
     _guardState = ReplyGuardListState<ReplyInfo>(
       bridge: ReplyGuardBridge(
         account: account,
@@ -518,6 +527,12 @@ mixin ReplyGuardListMixin<R> on ReplyController<R> {
     _guardSnapshots.clear();
     _guardOrderKeys = <String, String>{};
     _guardAiScheduledVersions.clear();
+    // The next owner starts at generation 0 again, so a budget left over from a
+    // list that reached generation 1 would otherwise collide with its first
+    // commit exactly as a leftover mark would.
+    _aiBudgetGeneration = -1;
+    _aiRowsBudget = 0;
+    _aiRowsSent = 0;
     guardSuggestions.clear();
   }
 

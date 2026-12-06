@@ -68,20 +68,26 @@ bool contentGuardAiCredentialReady(
 }
 
 /// The request headers this provider sends: `Bearer <key>` when a key was
-/// configured and **nothing** when it was not.
+/// configured and **nothing** when the user declared the endpoint as needing no
+/// auth.
 ///
 /// Separate from [_dio] so the header decision is executable without a socket:
 /// an empty `Bearer ` is a malformed credential rather than the absence of one,
 /// and "the header is missing" is the whole point of the no-auth mode.
+///
+/// `allowNoKey` must be honoured even when [apiKey] is non-empty: a stale key
+/// left in the box from an old cloud endpoint must never be sent to the new
+/// unauthenticated endpoint the user just configured.
 Map<String, String> contentGuardAiHeaders({
   String? apiKey,
+  bool allowNoKey = false,
   String accept = 'text/event-stream',
 }) {
   final String key = apiKey?.trim() ?? '';
   return <String, String>{
     'content-type': Headers.jsonContentType,
     'accept': accept,
-    if (key.isNotEmpty) 'authorization': 'Bearer $key',
+    if (!allowNoKey && key.isNotEmpty) 'authorization': 'Bearer $key',
   };
 }
 
@@ -348,10 +354,15 @@ final class ContentGuardAiProvider
       // the real status to build its `http_<status>` code.
       validateStatus: (_) => true,
       // One source of truth for the credential header: [contentGuardAiHeaders]
-      // sends `Bearer <key>` only when a key exists and omits the header
-      // entirely otherwise. Its decision is what the offline header check
-      // exercises, so this client cannot drift from the verified one.
-      headers: contentGuardAiHeaders(apiKey: _apiKey, accept: accept),
+      // sends `Bearer <key>` only when a key exists AND the user did not
+      // declare the endpoint as needing no auth, and omits the header entirely
+      // otherwise. Its decision is what the offline header check exercises, so
+      // this client cannot drift from the verified one.
+      headers: contentGuardAiHeaders(
+        apiKey: _apiKey,
+        allowNoKey: allowNoKey,
+        accept: accept,
+      ),
     ),
   );
 

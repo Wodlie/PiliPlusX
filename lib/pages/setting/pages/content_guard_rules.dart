@@ -5,6 +5,7 @@ import 'package:PiliPlus/services/content_guard/rules/rule_card.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_card_repository.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_draft.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_draft_transport.dart';
+import 'package:PiliPlus/services/content_guard/storage/key_value_store.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,15 +26,28 @@ import 'package:material_ui/material_ui.dart';
 ///   让用户逐条勾选，勾中的才走 `upsert`。模型自己写的规则若直接入库，用户就
 ///   会在评论消失之后才知道有这条规则。
 class ContentGuardRulesPage extends StatefulWidget {
-  const ContentGuardRulesPage({super.key, this.draftTransport});
+  const ContentGuardRulesPage({
+    super.key,
+    this.draftTransport,
+    this.store,
+  });
 
   /// 生成候选用的传输。[null] 时按设置现取（见
   /// [contentGuardRuleDraftTransport]）。
   ///
   /// 留一个注入口是为了让 widget 测试不必联网：真实传输会带着端点与密钥发请求，
-  /// 桩传输把这一步换成一段固定的应答文本。只在这一条通道上开口，而不是给
-  /// 存储或仓库加注入口——那些是页面本来就该读的真实对象。
+  /// 桩传输把这一步换成一段固定的应答文本。它只替换「发一次请求」这一步；仓库
+  /// 与账号 scope 仍是页面本来就该读的真实对象，存储那一层另由 [store] 注入。
   final RuleDraftTransport? draftTransport;
+
+  /// 规则卡片的存储。[null] 时读真实的 ContentGuard box。
+  ///
+  /// 与 [draftTransport] 同一个理由的另一半：页面要替换的只有「数据存在哪」这
+  /// 一层，而账号 scope 仍由 [Accounts.main] 解析，所以注进来的 store 得到的
+  /// 仍是同一套作用域语义。测试给内存实现即可，不必驱动真实 Hive —— 那条路要
+  /// 在 fake-async 与真实事件循环之间来回切换，而 Hive 的写是串行的，切换顺序
+  /// 一旦错位就会静默死等。
+  final KeyValueStore? store;
 
   @override
   State<ContentGuardRulesPage> createState() => _ContentGuardRulesPageState();
@@ -130,7 +144,10 @@ class _ContentGuardRulesPageState extends State<ContentGuardRulesPage> {
   @override
   void initState() {
     super.initState();
-    final repository = contentGuardRuleCardRepository(Accounts.main);
+    final repository = contentGuardRuleCardRepository(
+      Accounts.main,
+      injectedStore: widget.store,
+    );
     _repository = repository;
     if (repository != null) {
       // 首帧之前没有可标脏的树，直接赋值。

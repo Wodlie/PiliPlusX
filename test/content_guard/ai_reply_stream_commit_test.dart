@@ -766,6 +766,89 @@ void main() {
     );
   });
 
+  test('a_rebuilt_owner_restarts_budget_and_dedupe_at_generation_one', () async {
+    final fake = _FakeTransport();
+    addTearDown(fake.dispose);
+    final controller = bind(tag: 'rebuild-generation', transport: fake);
+    expect(controller.aiGuardEnabled, isTrue);
+    await controller.syncContentGuard();
+
+    final rows = <ReplyInfo>[
+      for (var i = 0; i < 20; i++)
+        _reply(id: 22000 + i, message: 'root number $i'),
+    ];
+    await _commit(controller, rows);
+    final firstBridge = controller.contentGuardBridge!;
+    expect(firstBridge.generation, 1);
+    expect(fake.calls, hasLength(1));
+
+    // Spend the whole revision budget (12 + 8) and end both batches, so no
+    // subscription is in flight when the owner is rebuilt below. That absence
+    // is what exposes the bug: _cancelAiSubscription() clears the per-row marks
+    // only when it actually cancels something.
+    await fake.finish(0);
+    await fake.finish(1);
+    expect(fake.calls, hasLength(2));
+    expect(fake.calls[0].rows.length + fake.calls[1].rows.length, 20);
+
+    // A model change forces syncContentGuard() through owner.rebuild(). The new
+    // pipeline starts at generation 0 again, so its first commit mints exactly
+    // the generation the previous list already spent.
+    await GStorage.setting.put(
+      SettingBoxKey.contentGuardAiModel,
+      'another-model',
+    );
+    addTearDown(
+      () => GStorage.setting.delete(SettingBoxKey.contentGuardAiModel),
+    );
+    expect(await controller.syncContentGuard(), isTrue);
+    final rebuiltBridge = controller.contentGuardBridge!;
+    expect(
+      identical(rebuiltBridge, firstBridge),
+      isFalse,
+      reason: 'owner.rebuild must replace the guard state',
+    );
+
+    await _commit(controller, List<ReplyInfo>.of(rows));
+    expect(
+      rebuiltBridge.generation,
+      1,
+      reason:
+          'a fresh pipeline restarts at generation 0, so its first commit is 1',
+    );
+
+    // The rebuilt list must schedule its rows again despite the repeated
+    // generation number: the old marks described a pipeline that no longer
+    // exists, and the old budget belonged to the same dead revision.
+    expect(
+      fake.calls,
+      hasLength(3),
+      reason: 'the rebuilt list must re-send rows the old generation marked',
+    );
+    expect(fake.calls[2].rows, hasLength(12));
+
+    // The re-scheduled batch is real: its verdict still lands on the new list.
+    await fake.emit(2, _verdictLine('r0'));
+    expect(controller.guardAiRevision.value, 1);
+    expect(
+      controller.contentGuardProjection!.forContentId('22000')!.isCollapsed,
+      isTrue,
+    );
+
+    // Finishing the first new batch must let the tail go out. Without the
+    // budget reset, the previous revision's 20 sent rows would count against
+    // the same generation number and the queue would stop at 12.
+    await fake.finish(2);
+    expect(
+      fake.calls,
+      hasLength(4),
+      reason:
+          'the rebuilt list must get a fresh 12 + 8 budget, not a spent one',
+    );
+    expect(fake.calls[3].rows, hasLength(8));
+    await fake.finish(3);
+  });
+
   test('append_without_replacement_does_not_resend_judged_rows', () async {
     final fake = _FakeTransport();
     addTearDown(fake.dispose);

@@ -288,18 +288,22 @@ void main() {
     });
 
     test('a_key_is_sent_as_a_bearer_token', () {
-      // Acceptance 3: unchanged.
-      final headers = contentGuardAiHeaders(apiKey: _apiKey);
+      // Acceptance 3: unchanged, and explicit about the default declaration.
+      final headers = contentGuardAiHeaders(apiKey: _apiKey, allowNoKey: false);
       expect(headers['authorization'], 'Bearer $_apiKey');
       expect(headers['accept'], 'text/event-stream');
       expect(headers['content-type'], 'application/json');
     });
 
-    test('a_key_is_still_sent_when_the_declaration_is_on', () {
-      // Acceptance 4 in its strongest form: the builder takes no allowNoKey
-      // argument, so there is no code path that could suppress a real key.
-      final headers = contentGuardAiHeaders(apiKey: _apiKey);
-      expect(headers['authorization'], 'Bearer $_apiKey');
+    test('the_declaration_suppresses_the_header_even_with_a_stored_key', () {
+      // The setting promises "开启后不发送 Authorization 头". A key left in the
+      // box from an old cloud endpoint must not be forwarded to the new
+      // unauthenticated endpoint merely because it is still non-empty.
+      final headers = contentGuardAiHeaders(apiKey: _apiKey, allowNoKey: true);
+      expect(headers.containsKey('authorization'), isFalse);
+      expect(headers.length, 2, reason: 'only content-type and accept');
+      expect(headers['accept'], 'text/event-stream');
+      expect(headers['content-type'], 'application/json');
     });
 
     test('no_key_means_no_header_at_all', () {

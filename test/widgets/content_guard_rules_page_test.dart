@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -11,6 +10,8 @@ import 'package:PiliPlus/services/content_guard/rules/rule_draft_transport.dart'
 import 'package:PiliPlus/services/content_guard/storage/ai_credentials.dart';
 import 'package:PiliPlus/services/content_guard/storage/content_guard_storage_keys.dart';
 import 'package:PiliPlus/services/content_guard/storage/key_value_store.dart';
+import 'package:PiliPlus/services/content_guard/violation/violation_repository.dart'
+    show InMemoryKeyValueStore;
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -23,14 +24,24 @@ import 'package:material_ui/material_ui.dart';
 
 /// 规则卡片页：列表、启停、删单条、清空、新增、corrupt 恢复，以及 box 打不开时的降级。
 ///
-/// 全部走真实的 Hive box（临时目录）而不是内存 fake：页面本身的输入就是
-/// `contentGuardRuleCardRepository(Accounts.main)`，换成 fake 就等于把「读的是哪个
-/// box、哪个账号 scope」一起替换掉了。
+/// 存储走内存实现，经页面自己的注入口传进去（`ContentGuardRulesPage.store`）。
+/// 页面从真实 box 读写的版本会让每个「点一下 → 页面异步写盘 → 断言」的用例都要
+/// 在 fake-async zone 与真实事件循环之间来回切换；hive_ce 的写是串行的，切换顺
+/// 序一旦错位就静默死等，表现为 10 分钟超时。注入 store 之后这条路径根本不存在。
+///
+/// 账号 scope 仍是真实解析（`Accounts.main`），所以作用域语义没有被替换掉 ——
+/// 这也正是注入口只替换「数据存在哪」这一层的意思。
 
-/// 被测页面用的同一个入口。每次现取：仓库是 box 上的薄壳。
+/// 本文件共享的存储。每个用例前换一个新实例，等价于原来的「临时 box 每次重建」。
+InMemoryKeyValueStore _store = InMemoryKeyValueStore();
+
+/// 被测页面用的同一个入口，喂的是上面那个内存 store。
 RuleCardRepository _repo() {
-  final repository = contentGuardRuleCardRepository(Accounts.main);
-  expect(repository, isNotNull, reason: '临时 box 已打开，仓库不该为空');
+  final repository = contentGuardRuleCardRepository(
+    Accounts.main,
+    injectedStore: _store,
+  );
+  expect(repository, isNotNull, reason: '账号有 scope，仓库不该为空');
   return repository!;
 }
 
@@ -56,76 +67,22 @@ void _useTallSurface(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
-/// 给真实事件循环一次时间片，再把这个用例 fake-async 里的微任务推完。
+/// 把点击回调排下的微任务与对话框退场动画推完。
 ///
-/// 点击回调发起的 Hive 写分两段：先在内存 keystore 里同步生效，再 await 真实
-/// 文件 I/O。第二段的续体排在本用例的 fake-async zone 里，只有 `pump()` 能推进；
-/// 真实 I/O 本身只在 `runAsync()` 开着的时间片里跑。所以两者必须交替。
-///
-/// 顺序不能反。进了真实 zone 就没有 pump 了，而 hive_ce 的
-/// `ReadWriteSync.syncWrite` 会先 await 上一笔写的 completer：box 的写队列里
-/// 只要还压着一笔「fake zone 发起、续体没跑完」的写，真实 zone 里发出的下一笔就
-/// 永远等不到它——整个用例挂死到 dart_test 的 10 分钟上限，随后同一文件里每个用例
-/// 都撞上 `Reentrant call to runAsync() denied`。
-/// 把 Hive 的写队列推完。
-///
-/// 这个文件用真实 Hive（规则卡片仓库没有注入口），而 `hive_ce` 的写是串行的：
-/// `syncWrite` 先 await 上一笔写的 completer。点击回调发起的写落在本用例的
-/// fake-async zone，续体只有 `pump()` 能推进；真实文件 I/O 只在 `runAsync`
-/// 的时间片里跑。两者必须交替，且轮数要够——不足会留下一笔没跑完的写，下一笔
-/// 永远等不到它。
-Future<void> _settleWrites(WidgetTester tester) async {
-  // 探针写在真实 zone 里连续发几笔：它们与之前遗留的写共用同一条
-  // `syncWrite` 队列，所以这一批返回就意味着队列排空了。
-  //
-  // 带上超时很重要：如果有一笔写真的卡在 fake zone，这里的 await 会永远等下去，
-  // 表现就是整个用例 10 分钟超时、而同文件后续用例全部撞 `Reentrant`。
-  // 超时让它变成一条指名道姓的失败。
-  try {
-    await tester
-        .runAsync(() async {
-          for (var i = 0; i < 8; i++) {
-            await GStorage.setting.put('test.settleProbe', i);
-          }
-          await GStorage.setting.delete('test.settleProbe');
-        })
-        .timeout(const Duration(seconds: 20));
-  } on TimeoutException {
-    fail('settle 超时：Hive 写队列没能在 20s 内排空');
-  }
-  await tester.pump();
-}
-
-/// 在真实事件循环里跑一次真实 I/O：widget 测试体处于 fake-async，
-/// 直接 await 一次 Hive 读写会把用例挂住。
-///
-/// 进真实 zone 之前先把上一笔遗留的写推完，理由见 [_settleWrites]。
-Future<void> _real(WidgetTester tester, Future<void> Function() body) async {
-  await _settleWrites(tester);
-  await tester.runAsync(body);
-}
-
-/// 让写盘跑完再把结果 pump 回界面。
+/// store 是内存实现，写不经过任何真实 I/O，所以这里只需要 `pump`：不再有
+/// 「在 fake-async zone 与真实事件循环之间来回切换」这一步，也就没有
+/// hive_ce `syncWrite` 先 await 上一笔写、而上一笔的续体被冻结在 fake zone 里
+/// 的那种死等。此前这处用 `runAsync` + 真实 Hive，正是 10 分钟挂死的来源。
 Future<void> _flushShort(WidgetTester tester) async {
-  // 顺序要紧：`tap` 只是在 fake zone 里排下了对话框的 pop 与随后的异步写，
-  // 先 pump 一帧让它们真正开始，再让真实 I/O 跑完（`_settleWrites`），最后
-  // 再 pump 把 `_reload()` 的 setState 应用到界面上。
-  //
-  // 先 `_settleWrites` 再 pump 是错的：那一刻回调还没运行，队列本来就是空的，
-  // 等到的只是空转；而写真正发生后却没人推 fake zone，界面于是停在旧数据上。
+  // 页面在 `showDialog` 返回后要等退出过渡走完（300ms）才销毁对话框用过的
+  // `TextEditingController`，所以这里必须把那段真实时间推过去；少推一次，
+  // 对话框退场到一半重建时就会读一个已销毁的控制器。
   await tester.pump();
-  // 页面在对话框 pop 之后要等退出过渡走完（300ms）才销毁控制器，所以这段真实
-  // 时间必须推过去，否则退场中的 TextField 会读一个已销毁的控制器。
   await tester.pump(const Duration(milliseconds: 350));
-  await _settleWrites(tester);
-  await tester.pump();
   await tester.pump(const Duration(milliseconds: 350));
 }
 
-/// 走完可能残留的计时器与动画，避免拆树时因为残留 timer 失败。
-///
-/// 末尾的 5 秒既走完对话框的退场动画，也越过提示自己的 2 秒显示时长：提示的
-/// 计时器在点击回调里创建，因此跑在假时钟上，推这一段就会到点。
+/// 走完可能残留的计时器与提示动画，避免拆树时因为残留 timer 失败。
 Future<void> _flushRealAsync(WidgetTester tester) async {
   await _flushShort(tester);
   await tester.pump(const Duration(seconds: 5));
@@ -133,28 +90,37 @@ Future<void> _flushRealAsync(WidgetTester tester) async {
 }
 
 Future<void> _settleTimers(WidgetTester tester) async {
-  // 拆树前把写队列推干净：留下半笔写会毒化这个 box，后面的用例全都挂死。
-  await _settleWrites(tester);
+  // 先让最后那帧的重建落地，再拆树：直接换成一个 SizedBox 会让还在构建中的
+  // 子树带着已 dispose 的控制器被拆除（`_FocusInheritedScope` 那类断言）。
+  await tester.pump();
   await tester.pumpWidget(const SizedBox.shrink());
   await tester.pump(const Duration(seconds: 5));
+  await tester.pump();
 }
 
-/// 直接写仓库，页面之后再从 box 读回来。
-Future<void> _seed(WidgetTester tester, List<RuleCard> cards) =>
-    _real(tester, () async {
-      final repository = _repo();
-      for (final card in cards) {
-        await repository.upsert(card);
-      }
-    });
+/// 在真实事件循环里跑一次真实 I/O：widget 测试体处于 fake-async，直接 await
+/// 一次 Hive 读写会把用例挂住。
+///
+/// 只用于仍必须读真实 `setting` / ContentGuard box 的门禁用例（[resetAi] 与
+/// `contentGuardRuleDraftTransport` 的配置）。页面本身已走注入的内存 store，
+/// 不再经过这条路径。
+Future<void> _real(WidgetTester tester, Future<void> Function() body) =>
+    tester.runAsync(body);
+
+/// 直接写内存仓库，页面之后再从同一个 store 读回来。
+Future<void> _seed(WidgetTester tester, List<RuleCard> cards) async {
+  final repository = _repo();
+  for (final card in cards) {
+    await repository.upsert(card);
+  }
+}
 
 /// 把一条本版本读不出来的载荷写进本账号的文档键。
 ///
 /// 走的是 [RuleCardRepository] 自己的键构造，而不是在测试里再拼一遍字符串。
-Future<void> _corruptStorage(WidgetTester tester) => _real(tester, () async {
+Future<void> _corruptStorage(WidgetTester tester) async {
   final repository = _repo();
-  final raw = HiveKeyValueStore(GStorage.contentGuard!);
-  await raw.put(
+  await _store.put(
     ContentGuardStorageKeys.entry(
       RuleCardRepository.domain,
       repository.accountScopeId,
@@ -162,10 +128,10 @@ Future<void> _corruptStorage(WidgetTester tester) => _real(tester, () async {
     ),
     '{"schemaVersion": 1, "cards": [{"schemaVersion": 1}]}',
   );
-});
+}
 
 Future<void> _pumpPage(WidgetTester tester) async {
-  await tester.pumpWidget(_host(const ContentGuardRulesPage()));
+  await tester.pumpWidget(_host(ContentGuardRulesPage(store: _store)));
   await tester.pump();
 }
 
@@ -235,7 +201,7 @@ Future<void> _pumpDraftPage(
   WidgetTester tester,
   RuleDraftTransport transport,
 ) => tester.pumpWidget(
-  _host(ContentGuardRulesPage(draftTransport: transport)),
+  _host(ContentGuardRulesPage(draftTransport: transport, store: _store)),
 );
 
 RuleCard _keyword(String id, String value) => RuleCard(
@@ -285,9 +251,10 @@ void main() {
     }
   });
 
-  /// 每个用例都从空文档开始：所有用例共用同一个 guest 持久 bucket。
-  Future<void> resetCards(WidgetTester tester) =>
-      _real(tester, () => _repo().clear());
+  /// 每个用例都从一个空的内存 store 开始，等价于原来每次重建临时 box。
+  Future<void> resetCards(WidgetTester _) async {
+    _store = InMemoryKeyValueStore();
+  }
 
   testWidgets('lists_enabled_and_disabled_cards', (tester) async {
     _useTallSurface(tester);
@@ -304,7 +271,7 @@ void main() {
     ]);
 
     // 停用一条：列表仍必须把它列出来，否则用户没有地方重新启用。
-    await _real(tester, () => _repo().setEnabled('card.1', false));
+    await _repo().setEnabled('card.1', false);
 
     await _pumpPage(tester);
 
@@ -546,7 +513,9 @@ void main() {
     final savedBox = GStorage.contentGuard;
     GStorage.contentGuard = null;
     try {
-      await _pumpPage(tester);
+      // 不注入 store：这里要验的正是真实 box 打不开时页面自己的降级路径。
+      await tester.pumpWidget(_host(const ContentGuardRulesPage()));
+      await tester.pump();
 
       expect(find.text(_unavailableHint), findsOneWidget);
       // 不是提示后照常提供入口：这里根本没有可读写的入口。
@@ -646,8 +615,7 @@ void main() {
     await resetAi(tester);
 
     // 不注入传输：页面走真实门禁，此刻五项里没有一项齐备。
-    await tester.pumpWidget(_host(const ContentGuardRulesPage()));
-    await tester.pump();
+    await _pumpPage(tester);
 
     await tester.tap(find.byKey(const Key('contentGuardRulesDraft')));
     await tester.pump();

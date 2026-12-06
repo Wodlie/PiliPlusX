@@ -14,6 +14,7 @@ import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+import 'package:hive_ce/hive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -86,67 +87,109 @@ void _useTallSurface(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
-/// 给真实事件循环一次时间片，再把这个用例 fake-async 里的微任务推完。
-///
-/// 对话框回调发起的 Hive 写分两段：先在内存 keystore 里同步生效，再 await 真实
-/// 文件 I/O。第二段的续体排在本用例的 fake-async zone 里，只有 `pump()` 能推进；
-/// 真实 I/O 本身只在 `runAsync()` 开着的时间片里跑。所以两者必须交替。
-///
-/// 顺序不能反。进了真实 zone 就没有 pump 了，而 hive_ce 的
-/// `ReadWriteSync.syncWrite` 会先 await 上一笔写的 completer：box 的写队列里
-/// 只要还压着一笔「fake zone 发起、续体没跑完」的写，真实 zone 里发出的下一笔就
-/// 永远等不到它——整个用例挂死到 dart_test 的 10 分钟上限，随后同一文件里每个用例
-/// 都撞上 `Reentrant call to runAsync() denied`。
-/// 把 Hive 的写队列排空。
+/// 把对话框回调发起的 Hive 写排空。
 ///
 /// 这个文件必须用真实 Hive：被测的是设置对话框，它的读写都走 `Pref` /
-/// `GStorage.setting`，没有注入口可换（`ContentGuardProfilePage.store` 只覆盖
-/// 画像页那一层）。
+/// `GStorage.setting` 与 ContentGuard box，没有注入口可换
+/// （`ContentGuardProfilePage.store` 只覆盖画像页那一层）。
 ///
 /// `hive_ce` 的写是串行的：`ReadWriteSync.syncWrite` 先 await 上一笔写的
-/// completer。点击回调发起的写落在本用例的 fake-async zone，续体只有 `pump()`
-/// 能推进，而真实文件 I/O 只在 `runAsync` 的时间片里跑——两者必须交替。
+/// completer。点击回调发起的写落在本用例的 fake-async zone，真实文件 I/O 只在
+/// `runAsync` 的时间片里跑，而 I/O 完成后的续体又要靠 `pump()` 才能推进。因此
+/// 不能一上来就在真实 zone 里 await 探针写：那等于在队列尚未排空时又排到队尾，
+/// 而队首还冻在 fake zone 里——那是死锁，不是收敛。
 ///
-/// 关掉的写不能靠「跑几轮应该够了」：轮数不足会留下一笔没跑完的写，下一笔永远
-/// 等不到它，表现为 10 分钟超时。这里让队列自己走完：每轮先把 fake zone 的微任务
-/// 推完（`pump`），再给真实事件循环一个时间片（`runAsync`），交替到没有新的
-/// 写产生。轮数上限只是防止真的死循环时给出可读的失败，而不是靠它「跑够」。
+/// 这里先用 fake-zone 的探针（两个 box 各写一批再删掉）排在页面遗留的写后面，
+/// 再交替推进两个 zone：每轮先给真实 I/O 一个时间片，再 pump 一次让 fake-zone
+/// 的续体跑起来。探针返回说明两个队列都排空了。
+///
+/// 超时必须放在 `runAsync` 内部：放到外面会让超时后的 future 还挂在
+/// `_runningAsyncTasks` 上，污染后续用例（`Reentrant call to runAsync() denied`）。
+/// 超时让它变成一条指名道姓的失败，而不是整个用例 10 分钟静默挂死。
 Future<void> _settleWrites(WidgetTester tester) async {
-  // 交替推进两个 zone：先 pump 把 fake zone 里那些写的续体放出去，再给真实
-  // 文件 I/O 一个时间片。这不是「跑几轮应该够了」——每一轮的 `runAsync` 都
-  // 会真实地往前推进队列，轮数上限只是在真的卡死时给出可读的失败信息，而不是
-  // 靠它凑够次数。
-  //
-  // 不能用探针写判断队列是否为空：`runAsync` 不可重入，探针本身占着那个槽，
-  // 循环里就再没机会 pump，探针永远等不到前面写的续体——那是死锁，不是收敛。
-  // 探针写在真实 zone 里连续发几笔：它们与之前遗留的写共用同一条
-  // `syncWrite` 队列，所以这一批返回就意味着队列排空了。
-  //
-  // 带上超时很重要：如果有一笔写真的卡在 fake zone，这里的 await 会永远等下去，
-  // 表现就是整个用例 10 分钟超时、而同文件后续用例全部撞 `Reentrant`。
-  // 超时让它变成一条指名道姓的失败。
-  try {
-    await tester
-        .runAsync(() async {
-          for (var i = 0; i < 8; i++) {
-            await GStorage.setting.put('test.settleProbe', i);
-          }
-          await GStorage.setting.delete('test.settleProbe');
-        })
-        .timeout(const Duration(seconds: 20));
-  } on TimeoutException {
+  var drained = false;
+  Object? failure;
+  final probe = () async {
+    try {
+      for (var i = 0; i < 8; i++) {
+        await GStorage.setting.put('test.settleProbe', i);
+      }
+      await GStorage.setting.delete('test.settleProbe');
+      final guard = GStorage.contentGuard;
+      if (guard != null) {
+        for (var i = 0; i < 8; i++) {
+          await guard.put('test.settleProbe', i);
+        }
+        await guard.delete('test.settleProbe');
+      }
+    } catch (error) {
+      failure = error;
+    } finally {
+      drained = true;
+    }
+  }();
+  unawaited(probe);
+
+  // Alternate the zones: give the real file I/O a slice, then pump so the
+  // fake-zone continuation of that write can run and queue the next one.
+  final stopwatch = Stopwatch()..start();
+  while (!drained && stopwatch.elapsed < const Duration(seconds: 20)) {
+    await tester.runAsync(
+      () => Future<void>.delayed(
+        const Duration(milliseconds: 10),
+      ).timeout(const Duration(seconds: 2)),
+    );
+    await tester.pump();
+  }
+
+  if (!drained) {
     fail('settle 超时：Hive 写队列没能在 20s 内排空');
   }
+  if (failure != null) {
+    fail('settle 失败：$failure');
+  }
+
   await tester.pump();
 }
 
-/// 在真实事件循环里跑一次真实 I/O：widget 测试体处于 fake-async，直接 await
-/// 一次 Hive 读写会把用例挂住，必须走 runAsync。
+/// 在本用例的 fake-zone 里跑一次 Hive 写，并交替推进真实 I/O 与 fake 续体。
+///
+/// 不能把写放进 `tester.runAsync`：上一笔写（可能来自上一个用例）完成后留下的
+/// `ReadWriteSync._writeTask` future 是在 fake-zone 里创建的，真实 zone 里 await
+/// 它时它的完成通知仍排在 fake-zone 的微任务队列里，没有 `pump()` 就永远等不到。
+/// 所以这里让写继续留在 fake-zone，每轮 `runAsync` 给文件 I/O 一个时间片，
+/// 再 `pump()` 推进写的续体。
 Future<void> _real(WidgetTester tester, Future<void> Function() body) async {
-  // 不要在这里先 `_settleWrites`：`_real` 的调用点都是「Hive 队列本来就是空的」
-  // 的时刻（每个用例开头的 `_resetState`），先进一个探针写反而是在队列空闲时
-  // 额外制造一次等待，而那次等待跨 zone，永远等不到。
-  await tester.runAsync(body);
+  var done = false;
+  Object? failure;
+  final run = () async {
+    try {
+      await body();
+    } catch (error) {
+      failure = error;
+    } finally {
+      done = true;
+    }
+  }();
+  unawaited(run);
+
+  final stopwatch = Stopwatch()..start();
+  while (!done && stopwatch.elapsed < const Duration(seconds: 20)) {
+    await tester.runAsync(
+      () => Future<void>.delayed(
+        const Duration(milliseconds: 10),
+      ).timeout(const Duration(seconds: 2)),
+    );
+    await tester.pump();
+  }
+
+  if (!done) {
+    fail('真实 I/O 超时：Hive 写队列没能在 20s 内排空');
+  }
+  if (failure != null) {
+    fail('真实 I/O 失败：$failure');
+  }
+  await tester.pump();
 }
 
 /// 清掉三个设置键与已存密钥，让每个用例都从"用户从没配过"开始。
@@ -222,12 +265,34 @@ void main() {
     Request.dio.httpClientAdapter = offlineAdapter;
   });
 
-  tearDownAll(() async {
+  var boxSeq = 0;
+  setUp(() async {
+    // Hive's write lock future is created in the zone that starts the write. A
+    // widget test writes from its own fake-async zone, so a shared box would
+    // leave the next test awaiting a future from a zone that no longer gets
+    // pumped. Give each test its own boxes; the old ones are left open and die
+    // with the test process.
+    final seq = boxSeq++;
+    GStorage.setting = await Hive.openBox<dynamic>('settings_widget_$seq');
+    GStorage.contentGuard = await Hive.openBox<dynamic>(
+      'contentGuard_widget_$seq',
+    );
+  });
+
+  tearDownAll(() {
     Request.dio.httpClientAdapter = originalAdapter;
-    await GStorage.close();
-    if (tempDir.existsSync()) {
-      await tempDir.delete(recursive: true);
-    }
+    // The Hive close future was scheduled from the widget-test fake-async zone;
+    // awaiting it here can never resume. Let it finish in the background, then
+    // remove the temporary box directory.
+    unawaited(
+      GStorage.close()
+          .then((_) async {
+            if (tempDir.existsSync()) {
+              await tempDir.delete(recursive: true);
+            }
+          })
+          .catchError((Object _) {}),
+    );
   });
 
   testWidgets('ai_toggle_is_off_by_default_and_persists', (tester) async {
