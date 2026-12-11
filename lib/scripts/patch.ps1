@@ -121,7 +121,6 @@ $ModalBarrierPatch = "lib/scripts/modal_barrier.patch"
 # https://github.com/flutter/flutter/issues/182466
 $MouseCursorPatch = "lib/scripts/mouse_cursor.patch"
 
-$GeetestIOSPatch = "lib/scripts/geetest_ios.patch"
 
 $DoubleTapGesturePatch = "lib/scripts/double_tap_gesture.patch"
 
@@ -267,7 +266,6 @@ function Apply-GitPatch {
 
 if ($platform.ToLower() -eq "ios") {
     Apply-GitPatch "$env:GITHUB_WORKSPACE/$BottomSheetIOSPiliPlusPatch"
-    Apply-GitPatch "$env:GITHUB_WORKSPACE/$GeetestIOSPatch"
 }
 
 Set-Location $env:FLUTTER_ROOT

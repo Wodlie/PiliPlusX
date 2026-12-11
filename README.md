@@ -317,7 +317,6 @@
 - 致谢鸿蒙版上游 [qinshah/PiliPlus](https://github.com/qinshah/PiliPlus)
 - 鸿蒙适配[致谢](https://github.com/Wodlie/PiliPlusX/tree/ohos?tab=readme-ov-file#感谢)
 
-- bilibili-API-collect
 - [flutter_meedu_videoplayer](https://github.com/zezo357/flutter_meedu_videoplayer)
 - [media-kit](https://github.com/media-kit/media-kit)
 - [dio](https://pub.dev/packages/dio)

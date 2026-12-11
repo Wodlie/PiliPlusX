@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:PiliPlus/http/user.dart';
 import 'package:PiliPlus/models/user/info.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
@@ -10,11 +9,16 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:get/get.dart';
 
-/// 生命周期校验的三个探针。
+/// 生命周期账号校验的三个探针。
 ///
 /// 抽成接口的唯一目的是让单测能注入「内存 adapter 语义」的假实现，从而在**不
-/// 发真实请求**的前提下验证代际（generation）行为；生产实现仍然走普通
-/// `Request` / retry / HK 管线。
+/// 发真实请求**的前提下验证代际（generation）行为。
+///
+/// `open` branch: the private consumer endpoints (`/x/web-interface/nav`,
+/// token nav, `space/myinfo`) were deleted together with the reverse-engineered
+/// HTTP layer, so the production default is now an **offline** probe: the
+/// lifecycle/generation bookkeeping stays intact, but no auth-probe request
+/// ever leaves the app.
 abstract interface class AccountHealthProbe {
   Future<({UserInfoData? info, int? code})> cookieNav(
     LoginAccount account,
@@ -33,57 +37,29 @@ abstract interface class AccountHealthProbe {
   );
 }
 
-final class _HttpAccountHealthProbe implements AccountHealthProbe {
-  const _HttpAccountHealthProbe();
+/// `open` 分支的默认实现：离线。三个探针一律返回「未知」，
+/// 既不发未公开接口请求，也不改动任何存储的凭证。
+final class _OfflineAccountHealthProbe implements AccountHealthProbe {
+  const _OfflineAccountHealthProbe();
 
   @override
   Future<({UserInfoData? info, int? code})> cookieNav(
     LoginAccount account,
     AccountHealthIdentity identity,
-  ) async {
-    try {
-      final res = await UserHttp.userInfo(
-        account: account,
-        expectedIdentity: identity,
-        updateGlobalState: false,
-      );
-      return (info: res.info, code: res.code);
-    } catch (_) {
-      return (info: null, code: null);
-    }
-  }
+  ) async => (info: null, code: null);
 
   @override
   Future<Map<String, dynamic>?> tokenNav(
     LoginAccount account,
     AccountHealthIdentity identity,
     String accessKey,
-  ) async {
-    try {
-      return await UserHttp.tokenOnlyUserInfo(
-        account: account,
-        expectedIdentity: identity,
-        accessKey: accessKey,
-      );
-    } catch (_) {
-      return null;
-    }
-  }
+  ) async => null;
 
   @override
   Future<Map<String, dynamic>?> spaceMyInfo(
     LoginAccount account,
     AccountHealthIdentity identity,
-  ) async {
-    try {
-      return await UserHttp.spaceMyInfo(
-        account: account,
-        expectedIdentity: identity,
-      );
-    } catch (_) {
-      return null;
-    }
-  }
+  ) async => null;
 }
 
 class AccountService extends GetxService {
@@ -96,7 +72,7 @@ class AccountService extends GetxService {
   /// 网络调用（存储/身份单测因此保持无网）。
   bool _validationEnabled = false;
 
-  AccountHealthProbe _probe = const _HttpAccountHealthProbe();
+  AccountHealthProbe _probe = const _OfflineAccountHealthProbe();
 
   /// 单测注入点：只替换探针，不改校验时序与代际语义。
   @visibleForTesting

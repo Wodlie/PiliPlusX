@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:PiliPlus/build_config.dart';
 import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/common/widgets/back_detector.dart';
 import 'package:PiliPlus/common/widgets/custom_toast.dart';
@@ -9,7 +8,6 @@ import 'package:PiliPlus/common/widgets/scale_app.dart';
 import 'package:PiliPlus/common/widgets/scroll_behavior.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/models/common/theme/theme_color_type.dart';
-import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/router/app_pages.dart';
 import 'package:PiliPlus/services/account_service.dart';
 import 'package:PiliPlus/services/content_guard/model/account_scope.dart';
@@ -17,78 +15,36 @@ import 'package:PiliPlus/services/content_guard/model/account_scope_adapter.dart
 import 'package:PiliPlus/services/content_guard/storage/content_guard_box_move.dart';
 import 'package:PiliPlus/services/content_guard/storage/content_guard_startup.dart';
 import 'package:PiliPlus/services/content_guard/storage/key_value_store.dart';
-import 'package:PiliPlus/services/download/download_service.dart';
-import 'package:PiliPlus/services/logger.dart';
-import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/cache_manager.dart';
-import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/desktop/calc_window_position.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/extension/core_palettes_ext.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/font_utils.dart';
-import 'package:PiliPlus/utils/ios/pip_helper.dart';
-import 'package:PiliPlus/utils/json_file_handler.dart';
-import 'package:PiliPlus/utils/max_screen_size.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
-import 'package:PiliPlus/utils/request_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
-import 'package:catcher_2/catcher_2.dart';
-import 'package:collection/collection.dart';
 import 'package:dynamic_color/dynamic_color.dart' show DynamicColorPlugin;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
-import 'package:screen_brightness_platform_interface/screen_brightness_platform_interface.dart';
 import 'package:window_manager/window_manager.dart';
 
+/// Windows 下供 `flutter_inappwebview` 复用的 WebView 环境。
 WebViewEnvironment? webViewEnvironment;
 
 EdgeInsets? tmpPadding;
-
-Future<void> _initDownPath() async {
-  if (PlatformUtils.isDesktop) {
-    final customDownPath = Pref.downloadPath;
-    if (customDownPath != null && customDownPath.isNotEmpty) {
-      try {
-        final dir = Directory(customDownPath);
-        if (!dir.existsSync()) {
-          await dir.create(recursive: true);
-        }
-        downloadPath = customDownPath;
-      } catch (e) {
-        downloadPath = defDownloadPath;
-        await GStorage.setting.delete(SettingBoxKey.downloadPath);
-        if (kDebugMode) {
-          debugPrint('download path error: $e');
-        }
-      }
-    } else {
-      downloadPath = defDownloadPath;
-    }
-  } else if (Platform.isAndroid) {
-    final externalStorageDirPath = (await getExternalStorageDirectory())?.path;
-    downloadPath = externalStorageDirPath != null
-        ? path.join(externalStorageDirPath, PathUtils.downloadDir)
-        : defDownloadPath;
-  } else {
-    downloadPath = defDownloadPath;
-  }
-}
 
 Future<void> _initTmpPath() async {
   tmpDirPath = (await getTemporaryDirectory()).path;
@@ -100,7 +56,6 @@ Future<void> _initAppPath() async {
 
 void main() async {
   ScaledWidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
   await _initAppPath();
   try {
     await GStorage.init();
@@ -110,24 +65,21 @@ void main() async {
     DeviceUtils.exitApp();
   }
   ScaledWidgetsFlutterBinding.instance.scaleFactor = Pref.uiScale;
-  await Future.wait([
-    _initDownPath(),
-    _initTmpPath(),
-    CacheManager.ensureInitialized(),
-    ?FontUtils.init(),
-  ]);
-  Get
-    ..lazyPut(AccountService.new)
-    ..lazyPut(DownloadService.new);
+  await Future.wait([_initTmpPath(), CacheManager.ensureInitialized(),
+    ?FontUtils.init()]);
+  Get.lazyPut(AccountService.new);
   HttpOverrides.global = _CustomHttpOverrides();
 
   if (PlatformUtils.isMobile) {
-    if (Platform.isAndroid) MaxScreenSize.init();
-    await Future.wait([
-      if (Pref.horizontalScreen) ?fullMode() else ?portraitUpMode(),
-      setupServiceLocator(),
-      if (Platform.isIOS) IOSPipHelper.init(),
-    ]);
+    SystemChrome.setEnabledSystemUIMode(.edgeToEdge);
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarDividerColor: Colors.transparent,
+        statusBarColor: Colors.transparent,
+        systemNavigationBarContrastEnforced: false,
+      ),
+    );
   } else if (Platform.isWindows) {
     if (await WebViewEnvironment.getAvailableVersion() != null) {
       webViewEnvironment = await WebViewEnvironment.create(
@@ -136,27 +88,17 @@ void main() async {
         ),
       );
     }
-  } else if (Platform.isMacOS || Platform.isLinux) {
-    await setupServiceLocator();
   }
 
   Request();
-  // Not awaited on purpose: setCookie() awaits Accounts.refresh(), whose first
-  // await is a buvidActive POST. Hydration is already done — refresh() publishes
-  // synchronously before that await — so Accounts.main below is the restored
-  // account, not the anonymous placeholder.
+  // Not awaited on purpose: `Accounts.refresh()` publishes the restored
+  // account synchronously before its first await, so the shell renders with
+  // the hydrated account immediately.
   Request.setCookie();
-  // Order the durable ContentGuard namespace: storage is open, the account is
-  // hydrated, and nothing has evaluated yet because runApp has not run.
-  // Non-fatal; if hydration ever moves behind an await this is skipped and a
-  // later ContentGuardService.create still performs it.
-  //
-  // The one-shot box move runs FIRST, and is awaited: the durable-scope pass
-  // below must see the dedicated box, never the shared cache, or it would order
-  // a namespace the user is about to be moved off. Either way the result is the
-  // store every ContentGuard write uses from here on; null means "dedicated box
-  // unavailable or the move is unsafe", and the guard degrades rather than
-  // writing back into localCache.
+
+  // ContentGuard namespace ordering: storage open, account hydrated, nothing
+  // evaluated yet. Non-fatal; a later ContentGuardService.create still
+  // performs it if this is skipped.
   KeyValueStore? contentGuardStore;
   try {
     final contentGuardBox = GStorage.contentGuard;
@@ -173,66 +115,16 @@ void main() async {
     store: contentGuardStore,
     account: _contentGuardScopeOf(Accounts.main),
   );
-  RequestUtils.syncHistoryStatus();
 
   SmartDialog.config.toast = SmartConfigToast(displayType: .onlyRefresh);
 
   FocusManager.instance.addEarlyKeyEventHandler(_onKeyEvent);
 
-  if (PlatformUtils.isMobile) {
-    SystemChrome.setEnabledSystemUIMode(.edgeToEdge);
-    SystemChrome.setSystemUIOverlayStyle(
-      const SystemUiOverlayStyle(
-        systemNavigationBarColor: Colors.transparent,
-        systemNavigationBarDividerColor: Colors.transparent,
-        statusBarColor: Colors.transparent,
-        systemNavigationBarContrastEnforced: false,
-      ),
-    );
-    if (Platform.isAndroid) {
-      FlutterDisplayMode.supported.then((mode) {
-        final String? storageDisplay = GStorage.setting.get(
-          SettingBoxKey.displayMode,
-        );
-        DisplayMode? displayMode;
-        if (storageDisplay != null) {
-          displayMode = mode.firstWhereOrNull(
-            (e) => e.toString() == storageDisplay,
-          );
-        }
-        FlutterDisplayMode.setPreferredMode(displayMode ?? DisplayMode.auto);
-      });
-    } else {
-      ScreenBrightnessPlatform.instance.setAutoReset(false);
-    }
-  }
-
   if (Pref.dynamicColor) {
     await MyApp.initPlatformState();
   }
 
-  if (Pref.enableLog) {
-    // 异常捕获 logo记录
-    final customParameters = {
-      'Build Time': DateFormatUtils.format(
-        BuildConfig.buildTime,
-        format: DateFormatUtils.longFormatDs,
-      ),
-      'Commit Hash': BuildConfig.commitHash,
-      'MPV Api Version':
-          '${NativePlayer.apiVersion >> 16}.${NativePlayer.apiVersion & 0xFFFF}',
-    };
-    final fileHandler = await JsonFileHandler.init();
-
-    Catcher2(
-      [?fileHandler, const ConsoleHandler()],
-      const MyApp(),
-      logger: logger,
-      customParameters: customParameters,
-    );
-  } else {
-    runApp(const MyApp());
-  }
+  runApp(const MyApp());
 
   if (PlatformUtils.isDesktop) {
     final window = WindowManager.instance.getCurrent();
@@ -259,25 +151,18 @@ void main() async {
           WidgetsBinding.instance.scheduleFrameCallback(show);
         case .transientCallbacks || .midFrameMicrotasks || .persistentCallbacks:
           WidgetsBinding.instance.addPostFrameCallback(show);
-      }
+        }
     }
   }
 }
 
 /// ContentGuard scope of [account], or null when there is no usable account.
-///
-/// Kept here rather than in the service layer because it is the one step that
-/// needs the app's account model. `NoAccount` has no cookie jar and throws inside
-/// `AccountHealthIdentity.capture`, so it is refused instead of producing an
-/// invented scope; an anonymous account resolves to a real scope with no stable
-/// durable identity, which the bootstrap treats as "nothing to do".
 AccountScope? _contentGuardScopeOf(Account account) {
   if (account is NoAccount) return null;
   try {
     return scopeOf(account);
   } catch (_) {
-    // An account whose cookie jar is not hydrated yet cannot be scoped. Starting
-    // the app is more important than scoping it.
+    // An account whose cookie jar is not hydrated yet cannot be scoped.
     return null;
   }
 }
@@ -369,10 +254,7 @@ class MyApp extends StatelessWidget {
         ),
         builder: _builder,
       ),
-      navigatorObservers: [
-        routeObserver,
-        FlutterSmartDialog.observer,
-      ],
+      navigatorObservers: [routeObserver, FlutterSmartDialog.observer],
       scrollBehavior: PlatformUtils.isDesktop
           ? const CustomScrollBehavior()
           : null,
@@ -406,10 +288,7 @@ class MyApp extends StatelessWidget {
       );
     }
     if (PlatformUtils.isDesktop) {
-      return BackDetector(
-        onBack: _onBack,
-        child: child,
-      );
+      return BackDetector(onBack: _onBack, child: child);
     }
     return child;
   }
@@ -467,7 +346,6 @@ class _CustomHttpOverrides extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) {
     final client = super.createHttpClient(context);
-    // ..maxConnectionsPerHost = 32
     /// The default value is 15 seconds.
     //   ..idleTimeout = const Duration(seconds: 15);
     if (kDebugMode || Pref.badCertificateCallback) {

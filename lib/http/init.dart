@@ -2,23 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:PiliPlus/common/constants.dart';
-import 'package:PiliPlus/http/api.dart';
 import 'package:PiliPlus/http/auth_probe_log_interceptor.dart';
+import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/constants.dart';
-import 'package:PiliPlus/http/custom_host_interceptor.dart';
-import 'package:PiliPlus/http/hk_api_retry_interceptor.dart';
-import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/http/open_api_interceptor.dart';
 import 'package:PiliPlus/http/retry_interceptor.dart';
-import 'package:PiliPlus/http/user.dart';
-import 'package:PiliPlus/services/account_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/accounts/account_manager/account_mgr.dart';
-import 'package:PiliPlus/utils/accounts/gaia_report.dart';
-import 'package:PiliPlus/utils/app_sign.dart';
-import 'package:PiliPlus/utils/global_data.dart';
-import 'package:PiliPlus/utils/login_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:brotli/brotli.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -26,7 +17,6 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:dio_http2_adapter/dio_http2_adapter.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, listEquals;
-import 'package:get/get.dart';
 
 class Request {
   static final gzip = ZLibDecoder(gzip: true);
@@ -45,70 +35,15 @@ class Request {
   static Future<void> setCookie() async {
     accountManager = AccountManager();
     dio.interceptors.add(accountManager);
-    // 账号健康校验（cookie / access token / 游客）只在生命周期节点触发：
-    // 这里启用后，`Accounts.refresh()` 的账号发布即启动首轮检测。
-    Get.find<AccountService>().enableValidation();
     await Accounts.refresh();
-    LoginUtils.setWebCookie();
-
-    if (Accounts.main.isLogin) {
-      final coin = Pref.userInfoCache?.money;
-      if (coin == null) {
-        setCoin();
-      } else {
-        GlobalData().coins = coin;
-      }
-    }
   }
 
-  static Future<void> setCoin() async {
-    final res = await UserHttp.getCoin();
-    if (res case Success(:final response)) {
-      GlobalData().coins = response;
-    }
-  }
-
+  /// `open` branch: Gaia / ExClimbCongLing device-risk telemetry is an
+  /// undocumented Bilibili endpoint, so activation is a safe no-op. Accounts
+  /// keep their locally derived BUVID and no risk payload ever leaves the app.
   static Future<void> buvidActive(Account account) async {
-    if (account.activated) return;
-    try {
-      // ExClimbCongLing(自发上报):body 为 GaiaRiskReport 构造的
-      // {"header":{...},"encrypt_payload":<AES-CBC密文>};query 按官方旧栈
-      // 注入公共参数并做 APP 签名。
-      //
-      // 用**账号绑定的**平台 + 设备（登录时确定），否则激活用的身份会与
-      // 该账号日常请求的身份不一致。
-      final profile = account.appRequestProfile;
-      final query = <String, dynamic>{
-        'platform': profile.platform,
-        'mobi_app': profile.mobiApp,
-        'appkey': profile.appKey,
-        'build': profile.build.toString(),
-        'channel': profile.channel,
-        if (account is LoginAccount) 'access_key': account.accessKey ?? '',
-        'c_locale': Constants.cLocale,
-        's_locale': Constants.sLocale,
-      };
-      AppSign.appSign(query, appkey: profile.appKey, appsec: profile.appSec);
-
-      // Use dio.post directly so that DioException (non-2xx, network
-      // error) propagates out of the try block and keeps activated=false.
-      // Request().post() wraps DioException into a synthetic Response,
-      // which would prevent the catch from ever firing for common errors.
-      await dio.post(
-        Api.activateBuvidApi,
-        queryParameters: query,
-        data: GaiaRiskReport.buildBody(account),
-        options: Options(
-          extra: {'account': account},
-          contentType: Headers.jsonContentType,
-        ),
-      );
-      // Only mark activated after the request completes without error.
-      account.activated = true;
-    } catch (_) {
-      // Keep activated = false on failure so the account remains
-      // retryable on the next buvidActive call.
-    }
+    // Intentionally empty: never POST /x/internal/gaia-gateway/ExClimbCongLing.
+    account.activated = true;
   }
 
   static Dio _cloneHttp11Dio() {
@@ -116,7 +51,13 @@ class Request {
       httpClientAdapter:
           (dio.httpClientAdapter as Http2Adapter).fallbackAdapter,
     );
+    // 显式确保 Open API 拦截器仍是第一条（防止克隆实现变更导致白名单校验
+    // 被挪到其它拦截器之后）。
     final interceptors = h11.interceptors;
+    if (interceptors.isEmpty ||
+        interceptors.first is! OpenApiEnforcementInterceptor) {
+      interceptors.insert(0, OpenApiEnforcementInterceptor());
+    }
     for (var i = 0; i < interceptors.length; i++) {
       final elem = interceptors[i];
       if (elem is RetryInterceptor) {
@@ -223,8 +164,11 @@ class Request {
       //响应流上前后两次接受到数据的间隔，单位为毫秒。
       receiveTimeout: const Duration(milliseconds: 10000),
       //Http请求头.
+      //
+      // `open` 分支只发官方 Open Platform / 网页请求：UA 使用普通浏览器 UA，
+      // 不再伪装 `grpc-go` / BiliDroid 客户端，也不附带任何私有身份头。
       headers: {
-        'user-agent': 'grpc-go/1.61.1', // Http2Adapter不会自动添加标头
+        'user-agent': BrowserUa.platform, // Http2Adapter不会自动添加标头
         if (!_enableHttp2) 'connection': 'keep-alive',
         'accept-encoding': 'br,gzip',
       },
@@ -239,6 +183,10 @@ class Request {
           ? Http2Adapter(connectionManager, fallbackAdapter: h11)
           : h11;
 
+    // `open` 分支的强安全边界：必须是第一个拦截器，在重试/日志之前
+    // 就把未公开的 Bilibili 接口挡在 adapter 之外。
+    dio.interceptors.add(OpenApiEnforcementInterceptor());
+
     // 先于其他Interceptor
     if (Pref.retryCount != 0) {
       dio.interceptors.add(
@@ -246,11 +194,10 @@ class Request {
       );
     }
 
-    // 自定义API Host
-    dio.interceptors.add(CustomHostInterceptor());
-
-    // 港澳台支持
-    dio.interceptors.add(HkApiRetryInterceptor());
+    // `open` branch: CustomHostInterceptor / HkApiRetryInterceptor were removed
+    // together with the private API layer. There is no host rewriting and no
+    // HK retry pipeline any more: allowlisted Open Platform URLs are sent
+    // verbatim, and everything else is blocked before it reaches the adapter.
 
     // 日志拦截器 输出请求、响应内容
     //
@@ -292,7 +239,7 @@ class Request {
       return Response(
         data: {
           'message': await AccountManager.dioError(e),
-        }, // 将自定义 Map 数据赋值给 Response 的 data 属性
+        }, // 将自定义 Map 数据赋值到 Response 的 data 属性
         statusCode: e.response?.statusCode ?? -1,
         requestOptions: e.requestOptions,
       );
@@ -309,7 +256,6 @@ class Request {
     Options? options,
     CancelToken? cancelToken,
   }) async {
-    // if (kDebugMode) debugPrint('post-data: $data');
     try {
       return await dio.post<T>(
         url,
@@ -323,7 +269,7 @@ class Request {
       return Response(
         data: {
           'message': await AccountManager.dioError(e),
-        }, // 将自定义 Map 数据赋值给 Response 的 data 属性
+        }, // 将自定义 Map 数据赋值到 Response 的 data 属性
         statusCode: e.response?.statusCode ?? -1,
         requestOptions: e.requestOptions,
       );
@@ -349,7 +295,7 @@ class Request {
       return Response(
         data: {
           'message': await AccountManager.dioError(e),
-        }, // 将自定义 Map 数据赋值给 Response 的 data 属性
+        }, // 将自定义 Map 数据赋值到 Response 的 data 属性
         statusCode: e.response?.statusCode ?? -1,
         requestOptions: e.requestOptions,
       );
@@ -357,7 +303,7 @@ class Request {
   }
 
   /*
-   * 下载文件
+   * 下载文件（图片保存等公共用途；私有下载/离线功能已删除）
    */
   Future<Response> downloadFile(
     String urlPath,
@@ -369,14 +315,8 @@ class Request {
         urlPath,
         savePath,
         cancelToken: cancelToken,
-        // onReceiveProgress: (int count, int total) {
-        // 进度
-        // if (kDebugMode) debugPrint("$count $total");
-        // },
       );
-      // if (kDebugMode) debugPrint('downloadFile success: ${response.data}');
     } on DioException catch (e) {
-      // if (kDebugMode) debugPrint('downloadFile error: $e');
       return Response(
         data: {
           'message': await AccountManager.dioError(e),

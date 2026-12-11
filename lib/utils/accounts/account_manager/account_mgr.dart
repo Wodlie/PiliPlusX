@@ -1,29 +1,30 @@
 // edit from package:dio_cookie_manager
 import 'dart:io';
 
-import 'package:PiliPlus/http/api.dart';
-import 'package:PiliPlus/http/api_hosts.dart';
 import 'package:PiliPlus/http/constants.dart';
+import 'package:PiliPlus/http/open_api_interceptor.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/accounts/account_health.dart';
 import 'package:PiliPlus/utils/accounts/api_type.dart';
-import 'package:PiliPlus/utils/accounts/app_device_profile.dart';
 import 'package:PiliPlus/utils/accounts/identity_core/identity_snapshot.dart';
-import 'package:PiliPlus/utils/app_sign.dart';
-import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
-import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart'
+    show debugPrint, kDebugMode, visibleForTesting;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
-import 'package:material_ui/material_ui.dart';
 
 final _setCookieReg = RegExp('(?<=)(,)(?=[^;]+?=)');
 
+/// Cookie / 身份注入拦截器（`open` 分支裁剪版）。
+///
+/// 已随私有接口一起删除：gRPC 元数据注入、`mobi_app` 公共参数 +
+/// appkey/appsec 签名（`AppSign`）、自定义 API 主机还原（`api_hosts`）、
+/// 私有 heartbeat 拦截。只保留官方网页请求需要的 cookie jar 注入、
+/// 账号代际核对、鉴权探针隔离与脱敏错误提示。
 class AccountManager extends Interceptor {
   AccountManager();
 
@@ -31,18 +32,44 @@ class AccountManager extends Interceptor {
 
   /// 生命周期账号校验请求标记。
   ///
-  /// 由 `AccountService` / `UserHttp` 的 probe 函数设置，普通请求不含这些键，
+  /// 由 `AccountService` 的 probe 函数设置，普通请求不含这些键，
   /// 因此行为完全不变。
   static const authProbeExtra = 'pili.authProbe';
 
-  /// token-only：请求该实例不带任何 cookie（普通 retry/HK 仍然生效）。
+  /// token-only：请求该实例不带任何 cookie。
   static const tokenOnlyExtra = 'pili.tokenOnly';
 
   /// 发送前核对「发起校验的账号」是否仍然是当前选中的那个账号。
   static const expectedIdentityExtra = 'pili.expectedAccountIdentity';
 
+  /// 完全跳过账号身份注入：不解析账号、不写回 `options.extra['account']`、
+  /// 不注入 referer / cookie，响应也不落 cookie jar。
+  ///
+  /// 供 `OpenBilibiliClient` 的 OAuth2 / `arcopen` / Live Open Platform 请求
+  /// 使用：这些请求的签名（`x-bili-*` HMAC）与匿名性都不能被应用账号身份污染。
+  /// 必须在 `_resolveAccountSelection` **之前**检查，否则 `NoAccount` 会被
+  /// 归一成 `AnonymousAccount` 并写回，使后续的 `NoAccount` 判断变成死代码。
+  static const String skipAccountExtra = 'pili.skipAccount';
+
+  static bool shouldSkipAccount(RequestOptions options) =>
+      options.extra[skipAccountExtra] == true;
+
   static bool isAuthProbe(RequestOptions options) =>
       options.extra[authProbeExtra] == true;
+
+  /// Toast output hook. Defaults to `SmartDialog.showToast`; tests can capture
+  /// the **production message** without re-computing it.
+  @visibleForTesting
+  static void Function(String message)? debugToastSink;
+
+  static void _notify(String message) {
+    final sink = debugToastSink;
+    if (sink != null) {
+      sink(message);
+      return;
+    }
+    SmartDialog.showToast(message);
+  }
 
   static String getCookies(List<Cookie> cookies) {
     // Sort cookies by path (longer path first).
@@ -62,10 +89,13 @@ class AccountManager extends Interceptor {
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    // 先于账号解析判断：`_resolveAccountSelection` 会把 `NoAccount` 换成
+    // `AnonymousAccount` 并写回 extra，检查晚一步就没有「真正匿名」可言了。
+    if (shouldSkipAccount(options)) return handler.next(options);
+
     final path = options.path;
 
     final resolved = _resolveAccountSelection(options, path);
-    final identity = resolved.identity;
     final account = resolved.account;
 
     if (account is NoAccount || _skipCookie(path)) return handler.next(options);
@@ -80,70 +110,18 @@ class AccountManager extends Interceptor {
       );
     }
 
-    if (!identity.isLogin && path == Api.heartBeat) {
-      return handler.reject(
-        DioException.requestCancelled(requestOptions: options, reason: null),
-        false,
-      );
-    }
-
-    // 自定义主机还原为官方视角：app/gRPC 身份判定与 cookie 注入不因
-    // 自定义主机而失效（cookieJar 按官方域名匹配）。
-    final officialUri = officializeUri(options.uri);
-    final isApp = officialUri.toString().startsWith(HttpString.appBaseUrl);
-
-    if (isApp && options.responseType == ResponseType.bytes) {
-      options.headers.addAll(account.grpcHeaders);
-      return handler.next(options);
-    }
-
-    // 账号级公共头（env / app-key / x-bili-aurora-zone，登录号另有 x-bili-mid 等）。
-    //
-    // 用 putIfAbsent 而不是 addAll：**请求级已设的键优先**。app 请求的 header 由
-    // RequestIdentityAdapter 按 AppRequestProfile 派生，其中 `app-key` 必须与请求里的
-    // `mobi_app`（以及签名用的 appkey）同源；若在这里被 `Constants.baseHeaders` 的全局
-    // 值覆盖，就会出现「签名用 A 的 appkey、app-key 头写 B」的身份错位。
-    // web 请求不设这些键，仍然是账号级值生效（行为不变）。
-    for (final entry in account.headers.entries) {
-      options.headers.putIfAbsent(entry.key, () => entry.value);
-    }
-    options.headers['referer'] ??= HttpString.baseUrl;
-
-    // app端不需要管理cookie
-    if (isApp) {
-      // if (kDebugMode) debugPrint('is app: ${options.path}');
-      final dataPtr = (options.method == 'POST' && options.data is Map
-          ? (options.data as Map).cast<String, dynamic>()
-          : options.queryParameters);
-      if (dataPtr.isNotEmpty) {
-        if (!account.accessKey.isNullOrEmpty) {
-          dataPtr['access_key'] = account.accessKey!;
-        }
-        // 签名 key 与请求里的 mobi_app 同源：显式走海外版的接口用海外版那一对，
-        // 其余用国内基线，避免「签名用 A 的 key、mobi_app 写 B」。
-        final profile = AppDeviceProfiles.forMobiApp(
-          dataPtr['mobi_app']?.toString(),
-        );
-        AppSign.appSign(
-          dataPtr..remove('sign'),
-          appkey: profile.appKey,
-          appsec: profile.appSec,
-        );
-        // if (kDebugMode) debugPrint(dataPtr.toString());
-      }
-      return handler.next(options);
-    } else if (options.extra[tokenOnlyExtra] == true) {
+    if (options.extra[tokenOnlyExtra] == true) {
       // token-only 校验：保留所选账号的公共身份头，但**不带任何 cookie**。
-      // 否则「cookie 有效 + access_key 已失效」会被 cookie 洗成有效，
-      // 从而错误地对根评论使用 gRPC。NoAccount / 空 cookie 头都做不到这一点
-      // ——NoAccount 会先被归一成 Anonymous 并注入匿名 jar。
+      // 否则「cookie 有效 + access_key 已失效」会被 cookie 洗成有效。
       options.headers.removeWhere(
         (key, _) => key.toLowerCase() == HttpHeaders.cookieHeader,
       );
       return handler.next(options);
     } else {
+      // 注入 referer + 账号 cookie（官方网页视角，无任何私有身份头）。
+      options.headers['referer'] ??= HttpString.baseUrl;
       account.cookieJar
-          .loadForRequest(officialUri)
+          .loadForRequest(options.uri)
           .then((cookies) {
             final previousCookies =
                 options.headers[HttpHeaders.cookieHeader] as String?;
@@ -167,18 +145,18 @@ class AccountManager extends Interceptor {
             );
             handler.reject(err, true);
           });
+      return;
     }
   }
 
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
     final options = response.requestOptions;
+    // 跳过账号的请求不写回 cookie jar（见 [skipAccountExtra]）。
+    if (shouldSkipAccount(options)) return handler.next(response);
     final path = options.path;
     if (options.extra['account'] is NoAccount ||
         isAuthProbe(options) ||
-        officializeUri(
-          options.uri,
-        ).toString().startsWith(HttpString.appBaseUrl) ||
         _skipCookie(path)) {
       return handler.next(response);
     } else {
@@ -203,6 +181,8 @@ class AccountManager extends Interceptor {
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
     final options = err.requestOptions;
+    // 跳过账号的请求既不改动 cookie，也不进入账号相关的错误提示。
+    if (shouldSkipAccount(options)) return handler.next(err);
     if (options.responseType == ResponseType.stream) {
       return handler.next(err);
     }
@@ -214,10 +194,7 @@ class AccountManager extends Interceptor {
     if (isAuthProbe(err.requestOptions)) {
       return handler.next(err);
     }
-    if (err.response != null &&
-        !officializeUri(
-          err.response!.requestOptions.uri,
-        ).toString().startsWith(HttpString.appBaseUrl)) {
+    if (err.response != null) {
       _saveCookies(
         err.response!,
       ).whenComplete(() => handler.next(err)).catchError(
@@ -238,29 +215,20 @@ class AccountManager extends Interceptor {
   static void toast(DioException err) {
     // 校验请求可能带着 access_key，绝不进入 toast/debug 输出。
     if (isAuthProbe(err.requestOptions)) return;
-    const skipShow = [
-      'heartbeat',
-      'history/report',
-      'roomEntryAction',
-      'seg.so',
-      'online/total',
-      'github',
-      'hdslb.com',
-      'biliimg.com',
-      'site/getCoin',
-    ];
-    String url = err.requestOptions.uri.toString();
-    if (kDebugMode) debugPrint('🌹🌹ApiInterceptor: $url\n$err');
-    if (skipShow.any(url.contains) ||
-        (url.contains('skipSegments') && err.requestOptions.method == 'GET')) {
-      // skip
-    } else {
-      dioError(err).then((res) => SmartDialog.showToast(res + url)).catchError((
-        e,
-      ) {
+    // 被 Open API 白名单拦截的请求：URL 的 query 里可能有
+    // `access_key` / `client_secret` / `refresh_token` / `csrf`，因此只展示
+    // 脱敏后的说明，绝不拼接原始 URI，也不 debugPrint 它。
+    if (OpenApiEnforcementInterceptor.isBlocked(err)) {
+      dioError(err).then(_notify).catchError((e) {
         debugPrint('dioError handler error: $e');
       });
+      return;
     }
+    String url = err.requestOptions.uri.toString();
+    if (kDebugMode) debugPrint('🌹🌹ApiInterceptor: $url\n$err');
+    dioError(err).then((res) => _notify(res + url)).catchError((e) {
+      debugPrint('dioError handler error: $e');
+    });
   }
 
   Future<void> _saveCookies(Response response) async {
@@ -283,8 +251,7 @@ class AccountManager extends Interceptor {
     final statusCode = response.statusCode ?? 0;
     final locations = response.headers[HttpHeaders.locationHeader] ?? const [];
     final isRedirectRequest = statusCode >= 300 && statusCode < 400;
-    // 按官方域名保存 cookie，避免自定义主机导致 cookie 分裂
-    final originalUri = officializeUri(response.requestOptions.uri);
+    final originalUri = response.requestOptions.uri;
     final realUri = originalUri.resolveUri(response.realUri);
     await account.cookieJar.saveFromResponse(realUri, cookies);
     if (isRedirectRequest && locations.isNotEmpty) {
@@ -303,7 +270,7 @@ class AccountManager extends Interceptor {
   }
 
   static bool _skipCookie(String path) {
-    return path.startsWith(blockServer) ||
+    return (blockServer.isNotEmpty && path.startsWith(blockServer)) ||
         path.contains('hdslb.com') ||
         path.contains('biliimg.com');
   }
@@ -356,74 +323,17 @@ class AccountManager extends Interceptor {
       ? AnonymousAccount()
       : Accounts.get(_accountTypeFor(path));
 
-  /// 将请求 URL 中的自定义 API 主机还原为官方主机，用于账号身份判定、
-  /// cookie 注入与保存。自定义主机未配置/未启用/非法时原样返回。
-  ///
-  /// 同时还原自定义主机的路径前缀（如 https://mirror.example.com/bili/...），
-  /// 使 [ApiType.loginApi]/[ApiType.apiTypeSet] 的官方路径匹配恢复生效。
-  static Uri officializeUri(Uri uri) {
-    ApiHostEntry? selected;
-    Uri? selectedOfficial;
-    var selectedPrefix = '';
-    for (final entry in apiHostEntries) {
-      final custom =
-          GStorage.setting.get(entry.settingKey, defaultValue: '') as String;
-      if (custom.isEmpty || !isValidCustomHost(custom)) continue;
-      final customUri = Uri.parse(custom);
-      if (customUri.scheme != uri.scheme ||
-          customUri.host != uri.host ||
-          customUri.port != uri.port) {
-        continue;
-      }
-      final prefix = customUri.path.endsWith('/')
-          ? customUri.path.substring(0, customUri.path.length - 1)
-          : customUri.path;
-      if (prefix.isNotEmpty &&
-          prefix != '/' &&
-          uri.path != prefix &&
-          !uri.path.startsWith('$prefix/')) {
-        continue;
-      }
-      if (selected != null && prefix.length <= selectedPrefix.length) continue;
-      selected = entry;
-      selectedOfficial = Uri.parse(entry.defaultHost);
-      selectedPrefix = prefix == '/' ? '' : prefix;
-    }
-    if (selected == null || selectedOfficial == null) return uri;
-    var path = uri.path;
-    if (selectedPrefix.isNotEmpty) {
-      path = path.substring(selectedPrefix.length);
-      if (path.isEmpty) path = '/';
-    }
-    return uri.replace(
-      scheme: selectedOfficial.scheme,
-      host: selectedOfficial.host,
-      port: selectedOfficial.port,
-      path: path,
-    );
-  }
+  /// 登录 / OAuth2 接口判定（匿名发出，不带已存 cookie）。
+  static bool _isLoginApi(String path) => ApiType.loginApi.any(
+    (prefix) => path.contains(prefix),
+  );
 
-  /// path 官方化：全 URL 还原官方 host；相对路径原样返回。
-  static String _officializePath(String path) {
-    if (!path.startsWith('http')) return path;
-    return officializeUri(Uri.parse(path)).toString();
-  }
-
-  /// 登录/匿名接口判定：同时支持相对路径与官方化后的全 URL。
-  static bool _isLoginApi(String path) =>
-      ApiType.loginApi.contains(path) ||
-      ApiType.loginApi.contains(_officializePath(path));
-
-  /// 账号类型判定：同时支持相对路径与官方化后的全 URL。
-  static AccountType _accountTypeFor(String path) =>
-      AccountType.values.firstWhere(
-        (i) =>
-            ApiType.apiTypeSet[i]?.contains(path) == true ||
-            ApiType.apiTypeSet[i]?.contains(_officializePath(path)) == true,
-        orElse: () => AccountType.main,
-      );
+  /// 账号类型判定：私有角色接口已删除，一律回落到主账号。
+  static AccountType _accountTypeFor(String path) => AccountType.main;
 
   static Future<String> dioError(DioException error) async {
+    final blocked = OpenApiEnforcementInterceptor.blockedUserMessage(error);
+    if (blocked != null) return blocked;
     switch (error.type) {
       case .badCertificate:
         return '证书有误！';

@@ -1,3 +1,4 @@
+import 'package:PiliPlus/http/open_api_interceptor.dart';
 import 'package:PiliPlus/http/sensitive_log.dart';
 import 'package:PiliPlus/utils/accounts/account_manager/account_mgr.dart';
 import 'package:dio/dio.dart';
@@ -32,9 +33,17 @@ class AuthProbeLogInterceptor extends LogInterceptor {
         logPrint: _maskedLogPrint,
       );
 
-  /// 该请求是否必须静音（校验请求可能带 `access_key` / 会话 cookie）。
+  /// 该请求是否必须静音。
+  ///
+  /// - 生命周期账号校验请求可能带 `access_key` / 会话 cookie；
+  /// - 被 `OpenApiEnforcementInterceptor` 白名单拦截的请求，其 query 里可能有
+  ///   `client_secret` / `refresh_token` / `csrf`，`onError` 的 DioException
+  ///   还会把原始 URL 与 requestOptions 整个打出来。
+  ///
+  /// 两者都不产生任何输出，事后脱敏无法覆盖嵌套结构。
   static bool shouldSilence(RequestOptions options) =>
-      AccountManager.isAuthProbe(options);
+      AccountManager.isAuthProbe(options) ||
+      options.extra[OpenApiEnforcementInterceptor.blockedExtraKey] == true;
 
   /// 与 dio 默认 `_debugPrint` 等价的输出开关，只是先擦一遍凭证。
   static void _maskedLogPrint(Object? object) {
@@ -58,7 +67,10 @@ class AuthProbeLogInterceptor extends LogInterceptor {
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
-    if (shouldSilence(err.requestOptions)) return handler.next(err);
+    if (shouldSilence(err.requestOptions) ||
+        OpenApiEnforcementInterceptor.isBlocked(err)) {
+      return handler.next(err);
+    }
     super.onError(err, handler);
   }
 }

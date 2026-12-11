@@ -1,10 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:PiliPlus/models/common/home_tab_type.dart';
-import 'package:PiliPlus/models/common/nav_bar_config.dart';
 import 'package:PiliPlus/models/model_owner.dart';
-import 'package:PiliPlus/models/user/danmaku_rule_adapter.dart';
 import 'package:PiliPlus/models/user/info.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account_adapter.dart';
@@ -162,9 +159,6 @@ abstract final class GStorage {
         throw FormatException('$name.${entry.key} 类型无效');
       }
     }
-    _validateListIndex(result, 'tabBarSort', HomeTabType.values.length);
-    _validateListIndex(result, 'navBarSort', NavigationBarType.values.length);
-    _validateIndex(result, 'defaultHomePage', NavigationBarType.values.length);
     for (final key in result.keys) {
       if (key.toString().contains('banWord')) {
         final pattern = result[key];
@@ -198,22 +192,6 @@ abstract final class GStorage {
     return current.runtimeType == value.runtimeType;
   }
 
-  static void _validateListIndex(Map map, String key, int length) {
-    final value = map[key];
-    if (value != null &&
-        (value is! List ||
-            value.isEmpty ||
-            value.any((item) => item is! int || item < 0 || item >= length))) {
-      throw FormatException('$key 包含无效值');
-    }
-  }
-
-  static void _validateIndex(Map map, String key, int length) {
-    final value = map[key];
-    if (value != null && (value is! int || value < 0 || value >= length)) {
-      throw FormatException('$key 包含无效值');
-    }
-  }
 
   static Future<void> _restoreBox(Box box, Map<dynamic, dynamic> snapshot) async {
     await box.clear();
@@ -229,8 +207,7 @@ abstract final class GStorage {
       ..registerAdapter(AppDeviceProfileAdapter())
       ..registerAdapter(LoginAccountAdapter())
       ..registerAdapter(AccountTypeAdapter())
-      ..registerAdapter(SetIntAdapter())
-      ..registerAdapter(RuleFilterAdapter());
+      ..registerAdapter(SetIntAdapter());
   }
 
   static Future<List<void>> compact() {

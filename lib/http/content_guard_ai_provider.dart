@@ -38,10 +38,12 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:PiliPlus/http/open_api_policy.dart';
 import 'package:PiliPlus/services/content_guard/operator/ai/ai_transport.dart';
 import 'package:PiliPlus/services/content_guard/operator/ai/ai_verdict.dart';
 import 'package:PiliPlus/services/content_guard/rules/rule_draft_transport.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// Whether a credential strategy exists: a key, or the user's explicit
 /// "this endpoint needs no auth" declaration.
@@ -270,8 +272,9 @@ final class ContentGuardAiProvider
     void finishWithFailure(String code, {bool retryable = true}) {
       if (closed) return;
       closed = true;
-      controller.addError(AiTransportException(code, retryable: retryable));
-      controller.close();
+      controller
+        ..addError(AiTransportException(code, retryable: retryable))
+        ..close();
     }
 
     void emit(String delta) {
@@ -453,27 +456,42 @@ final class ContentGuardAiProvider
   /// changes would keep sending the old one. Construction is cheap — a bare
   /// [Dio] with no adapter work — while the account-scoped request singleton
   /// stays out of reach on purpose (see the header).
-  Dio _dio({String accept = _acceptEventStream}) => Dio(
-    BaseOptions(
-      connectTimeout: timeout,
-      receiveTimeout: timeout,
-      sendTimeout: timeout,
-      // Every status is read as a normal response: a 4xx body carries no delta
-      // and must not become a thrown request error, and the draft call needs
-      // the real status to build its `http_<status>` code.
-      validateStatus: (_) => true,
-      // One source of truth for the credential header: [contentGuardAiHeaders]
-      // sends `Bearer <key>` only when a key exists AND the user did not
-      // declare the endpoint as needing no auth, and omits the header entirely
-      // otherwise. Its decision is what the offline header check exercises, so
-      // this client cannot drift from the verified one.
-      headers: contentGuardAiHeaders(
-        apiKey: _apiKey,
-        allowNoKey: allowNoKey,
-        accept: accept,
+  /// The configured third-party client, exposed for tests so the redirect pin
+  /// and the Bilibili-host rejection can be exercised without a socket.
+  @visibleForTesting
+  Dio debugDio({String accept = _acceptEventStream}) => _dio(accept: accept);
+
+  Dio _dio({String accept = _acceptEventStream}) {
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: timeout,
+        receiveTimeout: timeout,
+        sendTimeout: timeout,
+        // Every status is read as a normal response: a 4xx body carries no delta
+        // and must not become a thrown request error, and the draft call needs
+        // the real status to build its `http_<status>` code.
+        validateStatus: (_) => true,
+        // One source of truth for the credential header: [contentGuardAiHeaders]
+        // sends `Bearer <key>` only when a key exists AND the user did not
+        // declare the endpoint as needing no auth, and omits the header entirely
+        // otherwise. Its decision is what the offline header check exercises, so
+        // this client cannot drift from the verified one.
+        headers: contentGuardAiHeaders(
+          apiKey: _apiKey,
+          allowNoKey: allowNoKey,
+          accept: accept,
+        ),
+        // A 3xx would be followed below Dio's interceptor chain, letting a
+        // third-party endpoint bounce onto a Bilibili host.
+        followRedirects: false,
       ),
-    ),
-  );
+    );
+    // Same boundary as the summary provider: the user's AI endpoint (including
+    // a local Ollama) may be anything except a Bilibili destination, and it
+    // must never redirect to one.
+    OpenApiPolicy.hardenThirdPartyDio(dio);
+    return dio;
+  }
 
   Map<String, Object?> _payload(AiBatchRequest request) => <String, Object?>{
     'model': model,

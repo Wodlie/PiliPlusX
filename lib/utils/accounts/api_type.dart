@@ -1,150 +1,21 @@
-import 'package:PiliPlus/http/api.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 
+/// Request → account routing for the pruned `open` branch.
+///
+/// The multi-role private consumer APIs (heartbeat / history / reply /
+/// blacklist / report …) were deleted together with `lib/http/api.dart`, so
+/// every surviving request runs against the **main** account. Only the
+/// official login / OAuth2 endpoints still need to stay anonymous.
 abstract final class ApiType {
-  // TODO: grpc api type
-  static const Map<AccountType, Set<String>> apiTypeSet = {
-    AccountType.heartbeat: {
-      Api.videoIntro,
-      Api.replyList,
-      Api.replyReplyList,
-
-      // history
-      Api.heartBeat,
-      Api.historyReport,
-      Api.roomEntryAction,
-      Api.liveLikeReport,
-      Api.mediaListHistory,
-
-      // live trace
-      Api.liveTraceE,
-      Api.liveTraceX,
-
-      // Api.historyList,
-      // Api.pauseHistory,
-      // Api.clearHistory,
-      // Api.delHistory,
-      // Api.searchHistory,
-      // Api.historyStatus,
-
-      // progress
-      Api.pgcInfo,
-      Api.pugvInfo,
-
-      Api.ab2c,
-      Api.liveRoomInfo,
-      Api.liveRoomInfoH5,
-      Api.onlineTotal,
-      Api.dynamicDetail,
-      Api.aiConclusion,
-      Api.seasonArchives,
-      Api.seriesArchives,
-      Api.liveRoomDmToken,
-      Api.liveRoomDmPrefetch,
-      Api.superChatMsg,
-      Api.getLiveInfoByUser,
-
-      // Api.memberInfo,
-      // Api.bgmDetail,
-      // Api.space,
-      // Api.spaceAudio,
-      // Api.spaceComic,
-      // Api.spaceArchive,
-      // Api.spaceChargingArchive,
-      // Api.spaceSeason,
-      // Api.spaceSeries,
-      // Api.spaceBangumi,
-      // Api.spaceOpus,
-      // Api.spaceFav,
-      // Api.seasonSeries,
-      // Api.matchInfo,
-      // Api.articleList,
-      // Api.opusDetail,
-      // Api.articleView,
-      // Api.articleInfo,
-    },
-    AccountType.recommend: {
-      Api.recommendListWeb,
-      Api.recommendListApp,
-      Api.feedDislike,
-      Api.feedDislikeCancel,
-      Api.hotList,
-      Api.relatedList,
-      Api.liveList,
-      Api.searchTrending,
-      Api.searchRecommend,
-      Api.getRankApi,
-      Api.pgcRank,
-      Api.pgcSeasonRank,
-      Api.pgcIndexResult,
-      Api.popularSeriesOne,
-      Api.popularSeriesList,
-      Api.popularPrecious,
-      Api.liveAreaList,
-      Api.liveFeedIndex,
-      Api.liveSecondList,
-      Api.liveRoomAreaList,
-      Api.bgmRecommend,
-      Api.dynTopicRcmd,
-      Api.topicFeed,
-      Api.topicTop,
-      Api.liveFeedback,
-      // 不同账号搜索结果可能不一样
-      Api.hotSearchList,
-      Api.searchDefault,
-      Api.searchSuggest,
-      Api.searchByType,
-      Api.searchAll,
-      Api.dynSearch,
-      Api.searchArchive,
-      Api.liveSearch,
-    },
-    // progress
-    AccountType.video: {
-      Api.ugcUrl,
-      Api.pgcUrl,
-      Api.pugvUrl,
-      Api.ogvUrl,
-      Api.tvPlayUrl,
-      Api.videoshot,
-    },
-    // reply
-    AccountType.reply: {
-      Api.replyAdd,
-      Api.replyDel,
-      Api.likeReply,
-      Api.hateReply,
-      Api.replyTop,
-      Api.replySubjectModify,
-    },
-    AccountType.blacklist: {
-      Api.blackList,
-      Api.relationMod,
-    },
-    // 举报
-    AccountType.report: {
-      Api.replyReport,
-      Api.reportMember,
-      Api.dynamicReport,
-      Api.danmakuReport,
-      Api.liveDmReport,
-      Api.superChatReport,
-      Api.imMsgReport,
-    },
+  /// 登录 / OAuth2 端点必须以匿名身份发出，不能携带已保存的账号 cookie。
+  static const Set<String> loginApi = {
+    '/x/account-oauth2/v1/token',
+    '/x/account-oauth2/v1/refresh_token',
   };
 
-  static const loginApi = {
-    Api.getTVCode,
-    Api.qrcodePoll,
-    Api.getCaptcha,
-    Api.getWebKey,
-    Api.appSmsCode,
-    Api.loginByPwdApi,
-    Api.logInByAppSms,
-    Api.safeCenterGetInfo,
-    Api.preCapture,
-    Api.safeCenterSmsCode,
-    Api.safeCenterSmsVerify,
-    Api.oauth2AccessToken,
+  /// 已删除的私有消费者接口不再做角色分流：空表 ⇒ 一律回落到
+  /// [AccountType.main]（见 `AccountManager._accountTypeFor`）。
+  static const Map<AccountType, Set<String>> apiTypeSet = {
+    AccountType.main: {},
   };
 }

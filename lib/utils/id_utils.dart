@@ -1,7 +1,5 @@
 // ignore_for_file: constant_identifier_names, non_constant_identifier_names
 
-import 'dart:convert' show ascii, base64, base64Url;
-
 import 'package:PiliPlus/utils/accounts/identity_core/identity_generators.dart';
 
 extension on List {
@@ -77,36 +75,6 @@ abstract final class IdUtils {
 
   static String genBuvid3() {
     return IdentityCoreGenerators.generateBuvid3();
-  }
-
-  /// `x-bili-aurora-eid`：mid 的十进制串逐字节 XOR 密钥后 Base64。
-  ///
-  /// 保留 Base64 padding —— 官方两处实现**都带 `=`**：
-  /// - REST：`p087dm1/a.java:43` → `Wl1.a.a()` → `android.util.Base64.encodeToString(bytes, 10)`
-  ///   = `URL_SAFE | NO_WRAP`（**URL-safe 字母表**，带 padding）；
-  /// - gRPC：`kntr/base/net/comm/m.java:45` → Kotlin `Base64.Default`
-  ///   （**标准字母表**，带 padding）。
-  ///
-  /// 因此 [urlSafe] 区分两条路径（默认 false = gRPC 的标准字母表）。
-  /// 真机抓包 `UlEFQFcBAFgFWk9YWFcDQg==` 亦带 `==`。
-  static String genAuroraEid(int uid, {bool urlSafe = false}) {
-    if (uid == 0) {
-      return '';
-    }
-
-    final midByte = ascii.encode(uid.toString());
-
-    const key = 'ad1va46a7lza';
-    for (int i = 0; i < midByte.length; i++) {
-      midByte[i] ^= key.codeUnitAt(i % key.length);
-    }
-
-    return urlSafe ? base64Url.encode(midByte) : base64.encode(midByte);
-  }
-
-  // https://github.com/SocialSisterYi/bilibili-API-collect/blob/master/grpc_api/readme.md#x-bili-trace-id-生成算法
-  static String genTraceId() {
-    return IdentityCoreGenerators.generateTraceId();
   }
 }
 

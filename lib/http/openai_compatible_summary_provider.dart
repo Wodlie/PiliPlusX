@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:PiliPlus/http/open_api_policy.dart';
 import 'package:PiliPlus/models/common/video/video_summary_provider.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// 仅面向 OpenAI-compatible provider。
 ///
@@ -10,6 +12,42 @@ import 'package:dio/dio.dart';
 /// - 多模态输入只接受完整 MP4 视频输入，不接受拆分的 DASH video/audio URL
 abstract final class OpenAiCompatibleSummaryProvider {
   static const String _chatCompletionsPath = 'chat/completions';
+
+  /// The bare third-party client used for every summary request.
+  ///
+  /// Exposed for tests so the redirect pin and the Bilibili-host rejection can
+  /// be exercised without a socket (see [OpenApiPolicy.hardenThirdPartyDio]).
+  @visibleForTesting
+  static Dio debugBuildDio({
+    required Uri? baseUrl,
+    required String apiKey,
+    required Duration timeout,
+  }) {
+    final dio = Dio(
+      BaseOptions(
+        baseUrl: baseUrl.toString(),
+        connectTimeout: timeout,
+        receiveTimeout: timeout,
+        sendTimeout: timeout,
+        responseType: ResponseType.json,
+        headers: {
+          HttpHeaders.authorizationHeader: 'Bearer ${apiKey.trim()}',
+          HttpHeaders.contentTypeHeader: Headers.jsonContentType,
+          HttpHeaders.acceptHeader: Headers.jsonContentType,
+        },
+        validateStatus: (_) => true,
+        // A 3xx would be followed below Dio's interceptor chain, allowing an
+        // allowlisted third-party endpoint to bounce to a Bilibili host.
+        followRedirects: false,
+      ),
+    );
+    // A user-configured AI endpoint may be anything except a Bilibili
+    // destination, and it must never redirect to one. Local/private endpoints
+    // (for example a local Ollama) stay usable.
+    OpenApiPolicy.hardenThirdPartyDio(dio);
+    return dio;
+  }
+
   static final RegExp _unsupportedCapabilityPattern = RegExp(
     r'unsupported|not\s+support|capability|multimodal|video|vision|media\s+type|not\s+implemented',
     caseSensitive: false,
@@ -43,20 +81,10 @@ abstract final class OpenAiCompatibleSummaryProvider {
       return VideoSummaryProviderErrorResult(validationFailure);
     }
 
-    final Dio dio = Dio(
-      BaseOptions(
-        baseUrl: config.parsedBaseUrl.toString(),
-        connectTimeout: timeout,
-        receiveTimeout: timeout,
-        sendTimeout: timeout,
-        responseType: ResponseType.json,
-        headers: {
-          HttpHeaders.authorizationHeader: 'Bearer ${config.apiKey.trim()}',
-          HttpHeaders.contentTypeHeader: Headers.jsonContentType,
-          HttpHeaders.acceptHeader: Headers.jsonContentType,
-        },
-        validateStatus: (_) => true,
-      ),
+    final Dio dio = debugBuildDio(
+      baseUrl: config.parsedBaseUrl,
+      apiKey: config.apiKey,
+      timeout: timeout,
     );
 
     final String model = config.modelFor(path)!;
@@ -167,6 +195,13 @@ abstract final class OpenAiCompatibleSummaryProvider {
         error.response?.statusCode,
         error.response?.data,
         path,
+      ),
+      DioExceptionType.cancel => VideoSummaryProviderFailure(
+        type: VideoSummaryProviderErrorType.unknown,
+        message: message.isEmpty
+            ? 'Provider 请求被拒绝（Bilibili 域名不允许作为 AI 端点）'
+            : message,
+        statusCode: error.response?.statusCode,
       ),
       DioExceptionType.connectionError ||
       DioExceptionType.badCertificate => VideoSummaryProviderFailure(

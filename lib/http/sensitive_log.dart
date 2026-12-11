@@ -34,6 +34,10 @@ abstract final class SensitiveLog {
     'web_ticket',
     'token',
     'token_info',
+    'client_secret',
+    'app_secret',
+    'appsec',
+    'authorization',
   };
 
   static const String _mask = '***';
@@ -48,7 +52,7 @@ abstract final class SensitiveLog {
   static final RegExp _kvRegExp = RegExp(
     '((?:"|\'|^|[?&;,\\s{])('
     '$_alternation'
-    ')(?:"|\'|\\s)*\\s*(?:=|:)\\s*(?:"|\'|\\s)*)([^"\'&\\s;,}]+)',
+    ')(?:"|\'|\\s)*\\s*(?:=|:)\\s*(?:"|\'|\\s)*)((?:(?:bearer|basic)\\s+)?[^"\'&\\s;,}]+)',
     caseSensitive: false,
   );
 

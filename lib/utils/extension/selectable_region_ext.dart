@@ -1,6 +1,6 @@
-import 'package:PiliPlus/utils/extension/get_ext.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
-import 'package:PiliPlus/utils/page_utils.dart';
+import 'package:PiliPlus/utils/open_api_webview_fallback.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,19 +16,32 @@ extension SelectableRegionStateExt on SelectableRegionState {
       buttonItems.insertOrAdd(
         index,
         ContextMenuButtonItem(
-          label: isScheme ? '打开' : '站内搜索',
+          label: isScheme ? '在官方网页打开' : '站内搜索',
           onPressed: () => onMenuPressed(
             isScheme
-                ? PageUtils.handleWebview
-                : (text) => Get.offOrToNamed(
-                    '/searchResult',
-                    parameters: {'keyword': text},
-                    off: Get.routing.route is! PageRoute,
+                ? openOfficialWeb
+                : (text) => Get.toNamed(
+                    '/webview',
+                    parameters: {
+                      'url': OpenApiWebviewFallback.search(text).toString(),
+                    },
                   ),
           ),
         ),
       );
     }
+  }
+
+  /// `open` branch: the deleted `PageUtils.handleWebview` only ever routed to
+  /// the in-app browser; keep that behaviour, but strictly for official HTTPS
+  /// Bilibili web hosts (`OpenApiWebviewFallback.isOfficialWebUri`).
+  static void openOfficialWeb(String text) {
+    final uri = Uri.tryParse(text);
+    if (uri == null || !OpenApiWebviewFallback.isOfficialWebUri(uri)) {
+      SmartDialog.showToast('Open API 安全模式：仅允许打开官方 Bilibili 网页');
+      return;
+    }
+    Get.toNamed('/webview', parameters: {'url': uri.toString()});
   }
 
   /// apply `lib/scripts/selectable_region.patch`

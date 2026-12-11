@@ -2,8 +2,6 @@ import 'dart:io';
 
 import 'package:PiliPlus/common/widgets/gesture/horizontal_drag_gesture_recognizer.dart'
     show deviceTouchSlop;
-import 'package:PiliPlus/common/widgets/pair.dart';
-import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/models/common/bar_hide_type.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamic_badge_mode.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamics_type.dart';
@@ -12,28 +10,16 @@ import 'package:PiliPlus/models/common/follow_order_type.dart';
 import 'package:PiliPlus/models/common/member/tab_type.dart';
 import 'package:PiliPlus/models/common/mine_tab_type.dart';
 import 'package:PiliPlus/models/common/msg/msg_unread_type.dart';
-import 'package:PiliPlus/models/common/nav_bar_config.dart';
 import 'package:PiliPlus/models/common/rcmd_source.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
-import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
-import 'package:PiliPlus/models/common/sponsor_block/skip_type.dart';
 import 'package:PiliPlus/models/common/super_chat_type.dart';
 import 'package:PiliPlus/models/common/super_resolution_type.dart';
 import 'package:PiliPlus/models/common/theme/theme_type.dart';
 import 'package:PiliPlus/models/common/video/ai_summary_service.dart';
-import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/models/common/video/subtitle_pref_type.dart';
 import 'package:PiliPlus/models/common/video/video_decode_type.dart';
-import 'package:PiliPlus/models/user/danmaku_rule.dart';
 import 'package:PiliPlus/models/user/info.dart';
-import 'package:PiliPlus/pages/setting/pages/fullscreen_sc.dart'
-    show kFullScreenSCWidth;
-import 'package:PiliPlus/plugin/pl_player/models/audio_output_type.dart';
-import 'package:PiliPlus/plugin/pl_player/models/bottom_progress_behavior.dart';
-import 'package:PiliPlus/plugin/pl_player/models/fullscreen_mode.dart';
-import 'package:PiliPlus/plugin/pl_player/models/hwdec_type.dart';
-import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/utils/accounts/identity_core.dart';
 import 'package:PiliPlus/utils/accounts/identity_persistence.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
@@ -74,11 +60,6 @@ abstract final class Pref {
 
   static set blackMids(Set<int> blackMidsSet) =>
       _localCache.put(LocalCacheKey.blackMids, blackMidsSet);
-
-  static RuleFilter get danmakuFilterRule => _localCache.get(
-    LocalCacheKey.danmakuFilterRules,
-    defaultValue: RuleFilter.empty(),
-  );
 
   static void setBlackMid(int mid) => _localCache.put(
     LocalCacheKey.blackMids,
@@ -146,40 +127,6 @@ abstract final class Pref {
     ),
   );
 
-  static List<Pair<SegmentType, SkipType>> get blockSettings {
-    final list = _setting.get(SettingBoxKey.blockSettings) as List?;
-    if (list == null || list.length > SegmentType.values.length) {
-      return SegmentType.values
-          .map((i) => Pair(first: i, second: SkipType.skipOnce))
-          .toList();
-    }
-    return SegmentType.values
-        .map(
-          (item) => Pair<SegmentType, SkipType>(
-            first: item,
-            second: item.index < list.length
-                ? _enumAt(SkipType.values, list[item.index]) ??
-                      SkipType.skipOnce
-                : SkipType.skipOnce,
-          ),
-        )
-        .toList();
-  }
-
-  static List<Color> get blockColor {
-    final list = _setting.get(SettingBoxKey.blockColor) as List?;
-    if (list == null || list.length != SegmentType.values.length) {
-      return SegmentType.values.map((i) => i.color).toList();
-    }
-    return SegmentType.values.map(
-      (item) {
-        final String e = list[item.index];
-        final color = e.isNotEmpty ? int.tryParse('FF$e', radix: 16) : null;
-        return color != null ? Color(color) : item.color;
-      },
-    ).toList();
-  }
-
   static bool get feedBackEnable =>
       _setting.get(SettingBoxKey.feedBackEnable, defaultValue: false);
 
@@ -216,15 +163,6 @@ abstract final class Pref {
           .toSet() ??
       MsgUnReadType.values.toSet();
 
-  static NavigationBarType get defaultHomePage =>
-      _enumAt(NavigationBarType.values, defaultHomePageIndex) ??
-      NavigationBarType.home;
-
-  static int get defaultHomePageIndex => _setting.get(
-    SettingBoxKey.defaultHomePage,
-    defaultValue: NavigationBarType.home.index,
-  );
-
   static int get previewQ =>
       _setting.get(SettingBoxKey.previewQuality, defaultValue: 100);
 
@@ -250,31 +188,6 @@ abstract final class Pref {
   static bool get showDynamicsRefreshFab =>
       _setting.get(SettingBoxKey.showDynamicsRefreshFab, defaultValue: false);
 
-  static FullScreenMode get fullScreenMode {
-    int? index = _setting.get(SettingBoxKey.fullScreenMode);
-    if (index == null) {
-      final FullScreenMode mode = horizontalScreen && DeviceUtils.isTablet
-          ? .none
-          : .auto;
-      _setting.put(SettingBoxKey.fullScreenMode, mode.index);
-      return mode;
-    }
-    return _enumAt(FullScreenMode.values, index) ??
-        (horizontalScreen && DeviceUtils.isTablet
-            ? FullScreenMode.none
-            : FullScreenMode.auto);
-  }
-
-  static BtmProgressBehavior get btmProgressBehavior =>
-      _enumAt(
-        BtmProgressBehavior.values,
-        _setting.get(
-          SettingBoxKey.btmProgressBehavior,
-          defaultValue: BtmProgressBehavior.alwaysShow.index,
-        ),
-      ) ??
-      BtmProgressBehavior.alwaysShow;
-
   static SubtitlePrefType get subtitlePreferenceV2 =>
       _enumAt(
         SubtitlePrefType.values,
@@ -291,26 +204,6 @@ abstract final class Pref {
   static int get sliderDuration =>
       _setting.get(SettingBoxKey.sliderDuration, defaultValue: 90);
 
-  static int get defaultVideoQa => _setting.get(
-    SettingBoxKey.defaultVideoQa,
-    defaultValue: VideoQuality.super8k.code,
-  );
-
-  static int get defaultVideoQaCellular => _setting.get(
-    SettingBoxKey.defaultVideoQaCellular,
-    defaultValue: VideoQuality.high1080.code,
-  );
-
-  static int get defaultAudioQa => _setting.get(
-    SettingBoxKey.defaultAudioQa,
-    defaultValue: AudioQuality.hiRes.code,
-  );
-
-  static int get defaultAudioQaCellular => _setting.get(
-    SettingBoxKey.defaultAudioQaCellular,
-    defaultValue: AudioQuality.k192.code,
-  );
-
   static List<VideoDecodeFormatType> get preferCodecs {
     final codecs = _setting.get(SettingBoxKey.preferCodecs);
     if (codecs is List) {
@@ -326,11 +219,6 @@ abstract final class Pref {
     }
     return preferCodecs;
   }
-
-  static String get hardwareDecoding => _setting.get(
-    SettingBoxKey.hardwareDecoding,
-    defaultValue: HwDecType.kHwdec,
-  );
 
   static String get videoSync =>
       _setting.get(SettingBoxKey.videoSync, defaultValue: 'display-resample');
@@ -419,10 +307,9 @@ abstract final class Pref {
   static bool get blockToast =>
       _setting.get(SettingBoxKey.blockToast, defaultValue: true);
 
-  static String get blockServer => _setting.get(
-    SettingBoxKey.blockServer,
-    defaultValue: HttpString.sponsorBlockBaseUrl,
-  );
+  /// 第三方 sponsor-block 代理接口已删除，默认值置空（不再有远端）。
+  static String get blockServer =>
+      _setting.get(SettingBoxKey.blockServer, defaultValue: '');
 
   static bool get blockTrack =>
       _setting.get(SettingBoxKey.blockTrack, defaultValue: !kDebugMode);
@@ -735,16 +622,6 @@ abstract final class Pref {
 
   static int get retryDelay =>
       _setting.get(SettingBoxKey.retryDelay, defaultValue: 500);
-
-  static int get liveQuality => _setting.get(
-    SettingBoxKey.liveQuality,
-    defaultValue: LiveQuality.origin.code,
-  );
-
-  static int get liveQualityCellular => _setting.get(
-    SettingBoxKey.liveQualityCellular,
-    defaultValue: LiveQuality.superHD.code,
-  );
 
   static bool get useSystemFont => _setting.get(
     SettingBoxKey.useSystemFont,
@@ -1156,11 +1033,6 @@ abstract final class Pref {
     return buffer;
   }
 
-  static String get audioOutput => _setting.get(
-    SettingBoxKey.audioOutput,
-    defaultValue: AudioOutput.defaultValue,
-  );
-
   static bool get enableAi =>
       _setting.get(SettingBoxKey.enableAi, defaultValue: false);
 
@@ -1244,16 +1116,6 @@ abstract final class Pref {
 
   static double get defaultToastOp =>
       _setting.get(SettingBoxKey.defaultToastOp, defaultValue: 1.0);
-
-  static PlayRepeat get playRepeat =>
-      _enumAt(
-        PlayRepeat.values,
-        _video.get(
-          VideoBoxKey.playRepeat,
-          defaultValue: PlayRepeat.pause.index,
-        ),
-      ) ??
-      PlayRepeat.pause;
 
   static int get cacheVideoFit =>
       _video.get(VideoBoxKey.cacheVideoFit, defaultValue: 1);
@@ -1366,11 +1228,6 @@ abstract final class Pref {
       ) ??
       SuperChatType.valid;
 
-  static double get fullScreenSCWidth => _setting.get(
-    SettingBoxKey.fullScreenSCWidth,
-    defaultValue: kFullScreenSCWidth,
-  );
-
   static bool get enableFullScreenSC =>
       _setting.get(SettingBoxKey.enableFullScreenSC, defaultValue: true);
 
@@ -1413,20 +1270,6 @@ abstract final class Pref {
 
   static double get desktopVolume =>
       _setting.get(SettingBoxKey.desktopVolume, defaultValue: 1.0);
-
-  static SkipType get pgcSkipType =>
-      _enumAt(
-        SkipType.values,
-        _setting.get(SettingBoxKey.pgcSkipType) ?? SkipType.skipOnce.index,
-      ) ??
-      SkipType.skipOnce;
-
-  static PlayRepeat get audioPlayMode =>
-      _enumAt(
-        PlayRepeat.values,
-        _setting.get(SettingBoxKey.audioPlayMode) ?? PlayRepeat.listOrder.index,
-      ) ??
-      PlayRepeat.listOrder;
 
   static bool get enablePlayAll =>
       _setting.get(SettingBoxKey.enablePlayAll, defaultValue: true);

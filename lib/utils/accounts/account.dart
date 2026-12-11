@@ -1,15 +1,11 @@
-import 'package:PiliPlus/common/constants.dart';
-import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/app_device_profile.dart';
-import 'package:PiliPlus/utils/accounts/grpc_headers.dart';
 import 'package:PiliPlus/utils/accounts/identity_core.dart';
 import 'package:PiliPlus/utils/accounts/identity_persistence.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:cookie_jar/cookie_jar.dart';
-import 'package:dio/dio.dart' show Options;
 import 'package:hive_ce/hive.dart';
 
 sealed class Account {
@@ -35,9 +31,12 @@ sealed class Account {
 
   Future<void> delete() => throw UnimplementedError();
 
-  Map<String, String> get headers => throw UnimplementedError();
-
-  Map<String, String> get grpcHeaders => throw UnimplementedError();
+  /// 账号级公共头。
+  ///
+  /// `open` 分支只剩官方网页请求：私有的 app 身份头（`app-key` /
+  /// `env` / `x-bili-*` 等客户端伪装）已随 reverse-engineered 层一起删除，
+  /// 因此这里默认没有任何头。
+  Map<String, String> get headers => const {};
 
   bool get isLogin => throw UnimplementedError();
 
@@ -121,17 +120,6 @@ class LoginAccount extends Account {
 
   @override
   late final int mid = int.parse(_midStr);
-
-  @override
-  late final Map<String, String> headers = {
-    ...Constants.baseHeaders,
-    'x-bili-mid': _midStr,
-    'x-bili-aurora-eid': IdUtils.genAuroraEid(mid),
-  };
-
-  @override
-  Map<String, String> get grpcHeaders =>
-      GrpcHeaders.newHeaders(accessKey, buvid, appRequestProfile, mid);
 
   @override
   late final String csrf =
@@ -306,11 +294,6 @@ class AnonymousAccount extends Account {
   final int mid = 0;
   @override
   final String csrf = '';
-  @override
-  final Map<String, String> headers = Constants.baseHeaders;
-
-  @override
-  Map<String, String> get grpcHeaders => GrpcHeaders.newHeaders(null, buvid);
 
   @override
   bool activated = true;
@@ -330,36 +313,8 @@ class AnonymousAccount extends Account {
     _getBuvid();
   }
 
-  Future<void> _getBuvid() async {
-    try {
-      final res = await Request().get(
-        '/x/frontend/finger/spi',
-        options: Options(extra: {'account': const NoAccount()}),
-      );
-      final resData = res.data;
-      if (resData['code'] == 0) {
-        final data = resData['data'];
-        final String b3 = data['b_3'];
-        final String b4 = data['b_4'];
-        final bnut = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString();
-        (cookieJar.domainCookies['bilibili.com'] ??= {
-            '/': {},
-          })['/']!
-          ..['buvid3'] = SerializableCookie(
-            Cookie('buvid3', b3)..setBiliDomain(),
-          )
-          ..['b_nut'] = SerializableCookie(
-            Cookie('b_nut', bnut)..setBiliDomain(),
-          )
-          ..['buvid4'] = SerializableCookie(
-            Cookie('buvid4', b4)..setBiliDomain(),
-          );
-      } else {
-        throw resData;
-      }
-    } catch (_) {
-      cookieJar.setBuvid3();
-    }
+  void _getBuvid() {
+    cookieJar.setBuvid3();
   }
 
   factory AnonymousAccount() => _instance;

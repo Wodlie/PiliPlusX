@@ -1,5 +1,4 @@
 import 'package:PiliPlus/models/model_avatar.dart';
-import 'package:PiliPlus/models_new/live/live_feed_index/watched_show.dart';
 
 class MemberInfoModel {
   MemberInfoModel({
@@ -59,7 +58,6 @@ class LiveRoom {
     this.cover,
     this.roomId,
     this.roundStatus,
-    this.watchedShow,
   });
 
   int? roomStatus;
@@ -69,7 +67,6 @@ class LiveRoom {
   String? cover;
   int? roomId;
   int? roundStatus;
-  WatchedShow? watchedShow;
 
   LiveRoom.fromJson(Map<String, dynamic> json) {
     roomStatus = json['roomStatus'];
@@ -79,8 +76,5 @@ class LiveRoom {
     cover = json['cover'];
     roomId = json['roomid'];
     roundStatus = json['roundStatus'];
-    watchedShow = json['watched_show'] == null
-        ? null
-        : WatchedShow.fromJson(json['watched_show']);
   }
 }

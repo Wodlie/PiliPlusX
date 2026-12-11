@@ -2,11 +2,9 @@ import 'dart:collection';
 
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
-import 'package:PiliPlus/pages/mine/controller.dart';
 import 'package:PiliPlus/services/account_service.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/accounts/identity_core/identity_snapshot.dart';
-import 'package:PiliPlus/utils/login_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:get/get.dart';
 import 'package:hive_ce/hive.dart';
@@ -131,7 +129,8 @@ abstract final class Accounts {
   }
 
   static Future<void> clear() async {
-    await LoginUtils.onLogoutMain();
+    // `open` branch: the private web-cookie sync helper (`LoginUtils`) was
+    // deleted; clearing accounts only needs cookie-jar + Hive teardown below.
     await account.clear();
     _publish(_anonymousAccounts());
     await AnonymousAccount().delete();
@@ -149,7 +148,9 @@ abstract final class Accounts {
     _publish(nextAccounts);
     await Future.wait(accounts.map((i) => i.delete()));
     if (isLoginMain && !Accounts.main.isLogin) {
-      await LoginUtils.onLogoutMain();
+      // Cookie/身份清理由每个 Account.delete() 自己完成；
+      // 已删除的私有 LoginUtils 钩子不再存在。
+      await refresh();
     }
   }
 
@@ -160,18 +161,8 @@ abstract final class Accounts {
     _publish(nextAccounts);
     await Future.wait([?account.onChange(), ?oldAccount.onChange()]);
     if (!account.activated) await Request.buvidActive(account);
-    switch (key) {
-      case AccountType.main:
-        await (account.isLogin
-            ? LoginUtils.onLoginMain(account as LoginAccount)
-            : LoginUtils.onLogoutMain());
-        break;
-      case AccountType.heartbeat:
-        MineController.anonymity.value = !account.isLogin;
-        break;
-      default:
-        break;
-    }
+    // `open` branch: 登录/登出不再触发已删除的私有 LoginUtils 流程
+    // （web cookie 同步、nav 刷新），也不再有 Mine 页匿名开关。
   }
 
   @pragma("vm:prefer-inline")
@@ -241,10 +232,6 @@ final class _AccountLifecycleRegistry extends ListBase<Account> {
     );
     await Accounts.account.putAll(res);
     await Accounts.refresh();
-    MineController.anonymity.value = !Accounts.heartbeat.isLogin;
-    if (Accounts.main.isLogin) {
-      await LoginUtils.onLoginMain();
-    }
   }
 }
 

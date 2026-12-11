@@ -1,5 +1,7 @@
 import 'package:PiliPlus/common/assets.dart';
 import 'package:PiliPlus/common/widgets/selection_text.dart';
+import 'package:PiliPlus/http/open_api_policy.dart';
+import 'package:PiliPlus/utils/open_api_webview_fallback.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +13,7 @@ class HttpError extends StatelessWidget {
     this.onReload,
     this.btnText,
     this.safeArea = true,
+    this.openApiFallbackUrl,
   });
 
   final bool isSliver;
@@ -19,9 +22,15 @@ class HttpError extends StatelessWidget {
   final String? btnText;
   final bool safeArea;
 
+  /// When [errMsg] carries an [OpenApiBlockedException] (or the caller already
+  /// knows which official page applies), this offers the WebView fallback.
+  final Uri? openApiFallbackUrl;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final blocked = OpenApiBlockedException.isBlockedText(errMsg);
+    final fallbackUrl = openApiFallbackUrl ?? OpenApiWebviewFallback.homePage;
     final child = Column(
       mainAxisSize: .min,
       mainAxisAlignment: .center,
@@ -30,14 +39,24 @@ class HttpError extends StatelessWidget {
         const SizedBox(height: 40),
         SvgPicture.asset(Assets.error, height: 200),
         const SizedBox(height: 30),
-        Padding(
-          padding: const .symmetric(horizontal: 16, vertical: 5),
-          child: SelectionText(
-            errMsg ?? '没有数据',
-            textAlign: .center,
-            style: theme.textTheme.titleSmall,
+        if (blocked)
+          Padding(
+            padding: const .symmetric(horizontal: 16, vertical: 5),
+            child: OpenApiWebviewFallbackCard(
+              message: errMsg,
+              targetUri: fallbackUrl,
+              compact: true,
+            ),
+          )
+        else
+          Padding(
+            padding: const .symmetric(horizontal: 16, vertical: 5),
+            child: SelectionText(
+              errMsg ?? '没有数据',
+              textAlign: .center,
+              style: theme.textTheme.titleSmall,
+            ),
           ),
-        ),
         if (onReload != null)
           FilledButton.tonal(
             onPressed: onReload,
